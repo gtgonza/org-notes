@@ -2,7 +2,7 @@ import type { SVGProps } from 'react';
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
 
-function Svg({ size = 16, children, ...props }: IconProps) {
+function Svg({ size = 18, children, ...props }: IconProps) {
   return (
     <svg
       width={size}
