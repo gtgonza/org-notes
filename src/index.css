@@ -942,21 +942,25 @@ html.dark .pill.active {
 
 .heading-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.35rem;
   margin: 1.45rem 0 0.48rem;
 }
 
 .heading-row .fold-btn {
-  height: auto;
+  height: calc(1.22rem * 1.25);
   min-height: 1.6rem;
   line-height: 1;
+  margin-top: 0;
 }
 
 .heading-row.level-1 { margin-top: 0.15rem; }
 .heading-row.level-1 h1 { font-size: 1.95rem; }
+.heading-row.level-1 .fold-btn { height: calc(1.95rem * 1.25); }
 .heading-row.level-2 h2 { font-size: 1.48rem; }
+.heading-row.level-2 .fold-btn { height: calc(1.48rem * 1.25); }
 .heading-row.level-3 h3 { font-size: 1.22rem; }
+.heading-row.level-3 .fold-btn { height: calc(1.22rem * 1.25); }
 
 .preview p, .preview ul, .preview ol, .preview blockquote, .preview pre {
   margin: 0.68rem 0;
@@ -1362,7 +1366,9 @@ button.mobile-only,
   .toolbar { align-items: center; }
   .preview, .lines, .backlinks { max-width: none; }
   .heading-row.level-1 h1 { font-size: 1.68rem; }
+  .heading-row.level-1 .fold-btn { height: calc(1.68rem * 1.25); }
   .heading-row.level-2 h2 { font-size: 1.35rem; }
+  .heading-row.level-2 .fold-btn { height: calc(1.35rem * 1.25); }
   .preview { font-size: 1.0625rem; }
   .overlay { padding: 8vh 0.75rem 1rem; align-items: flex-start; }
   .modal { width: 100%; }
