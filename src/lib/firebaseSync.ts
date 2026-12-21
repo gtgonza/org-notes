@@ -25,6 +25,12 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { Folder, Note, OrgNotesMetadata, SyncStatus } from '../types';
+import {
+  emptyDictionary,
+  mergeDictionary,
+  parseDictionary,
+  type PersonalDictionary,
+} from './dictionary';
 import { resolveFirebaseConfig, type FirebaseConfig } from './firebaseConfig';
 import {
   folderDocId,
@@ -65,13 +71,19 @@ export interface FirebaseSyncSnapshot {
   notes: Note[];
   folders: Folder[];
   metadata: OrgNotesMetadata;
+  dictionary: PersonalDictionary;
   skipNoteIds: string[];
   activeNoteId: string | null;
 }
 
 export interface FirebaseSyncHost {
   getSnapshot: () => FirebaseSyncSnapshot;
-  applyRemote: (payload: { notes: Note[]; folders: Folder[]; metadata: OrgNotesMetadata }) => Promise<void> | void;
+  applyRemote: (payload: {
+    notes: Note[];
+    folders: Folder[];
+    metadata: OrgNotesMetadata;
+    dictionary: PersonalDictionary;
+  }) => Promise<void> | void;
   onState: (state: FirebaseSyncState) => void;
   isOnline?: () => boolean;
 }
@@ -113,8 +125,10 @@ export class FirebaseSyncEngine {
   private remoteNotes = new Map<string, CloudNote>();
   private remoteFolders = new Map<string, CloudFolder>();
   private remoteWorkspace: CloudWorkspace | null = null;
+  private remoteDictionary: PersonalDictionary | null = null;
   private pendingNoteIds = new Set<string>();
   private pendingFolderPaths = new Set<string>();
+  private pendingDictionary = false;
   private dirtyNoteIds = new Set<string>();
   private dirtyFolderPaths = new Set<string>();
   private paused = false;
@@ -183,6 +197,10 @@ export class FirebaseSyncEngine {
 
   markMetadataDirty(): void {
     this.notifyStructuralChange();
+  }
+
+  notifyDictionaryChange(): void {
+    this.scheduleWrite(FIRESTORE_STRUCTURAL_DEBOUNCE_MS);
   }
 
   pause(): void {
@@ -258,8 +276,10 @@ export class FirebaseSyncEngine {
     this.remoteNotes.clear();
     this.remoteFolders.clear();
     this.remoteWorkspace = null;
+    this.remoteDictionary = null;
     this.pendingNoteIds.clear();
     this.pendingFolderPaths.clear();
+    this.pendingDictionary = false;
     this.dirtyNoteIds.clear();
     this.dirtyFolderPaths.clear();
     if (!user || !this.db) {
@@ -358,7 +378,26 @@ export class FirebaseSyncEngine {
       },
     );
 
-    this.unsubscribers.push(notesUnsub, foldersUnsub, workspaceUnsub);
+    const dictionaryUnsub = onSnapshot(
+      doc(this.db, 'users', uid, 'settings', 'dictionary'),
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        if (snapshot.metadata.hasPendingWrites) {
+          this.pendingDictionary = true;
+          return;
+        }
+        this.pendingDictionary = false;
+        this.remoteDictionary = snapshot.exists()
+          ? parseDictionary(snapshot.data() as Record<string, unknown>)
+          : null;
+        void this.applyRemoteSnapshot();
+      },
+      (error) => {
+        this.setWriteError(error);
+      },
+    );
+
+    this.unsubscribers.push(notesUnsub, foldersUnsub, workspaceUnsub, dictionaryUnsub);
   }
 
   private async migrateLocalWorkspace(uid: string): Promise<void> {
@@ -366,13 +405,17 @@ export class FirebaseSyncEngine {
     this.migrating = true;
     this.setState({ status: 'syncing', message: 'Guardando…', pending: true });
     try {
-      const [noteSnap, folderSnap, workspaceSnap] = await Promise.all([
+      const [noteSnap, folderSnap, workspaceSnap, dictionarySnap] = await Promise.all([
         getDocs(collection(this.db, 'users', uid, 'notes')),
         getDocs(collection(this.db, 'users', uid, 'folders')),
         getDoc(doc(this.db, 'users', uid, 'meta', 'workspace')),
+        getDoc(doc(this.db, 'users', uid, 'settings', 'dictionary')),
       ]);
       this.remoteWorkspace = workspaceSnap.exists()
         ? parseCloudWorkspace(workspaceSnap.data() as Record<string, unknown>)
+        : null;
+      this.remoteDictionary = dictionarySnap.exists()
+        ? parseDictionary(dictionarySnap.data() as Record<string, unknown>)
         : null;
       const remoteNotes = noteSnap.docs
         .map((item) => parseCloudNote(item.id, item.data() as Record<string, unknown>))
@@ -396,13 +439,21 @@ export class FirebaseSyncEngine {
         this.mergeContext(snapshot),
         { firstSync },
       );
+      const dictionaryMerge = mergeDictionary(snapshot.dictionary ?? emptyDictionary(), this.remoteDictionary, { firstSync });
 
       await this.host.applyRemote({
         notes: merged.notes,
         folders: merged.folders,
         metadata: merged.metadata,
+        dictionary: dictionaryMerge.dictionary,
       });
-      await this.commitUploads(uid, merged.noteUploads, merged.folderUploads, merged.uploadMetadata ? merged.metadata : null);
+      await this.commitUploads(
+        uid,
+        merged.noteUploads,
+        merged.folderUploads,
+        merged.uploadMetadata ? merged.metadata : null,
+        dictionaryMerge.upload ? dictionaryMerge.dictionary : null,
+      );
       await this.clearCommittedDirty(merged.noteUploads, merged.folderUploads);
       saveMigratedUid(uid);
     } finally {
@@ -434,21 +485,26 @@ export class FirebaseSyncEngine {
       const foldersChanged = !sameFolders(snapshot.folders, merged.folders);
       const metadataChanged = snapshot.metadata.updated !== merged.metadata.updated
         || JSON.stringify(workspaceToCloud(snapshot.metadata)) !== JSON.stringify(workspaceToCloud(merged.metadata));
+      const localDictionary = snapshot.dictionary ?? emptyDictionary();
+      const dictionaryMerge = mergeDictionary(localDictionary, this.remoteDictionary);
+      const dictionaryChanged = localDictionary.updated !== dictionaryMerge.dictionary.updated
+        || JSON.stringify(localDictionary.words) !== JSON.stringify(dictionaryMerge.dictionary.words);
 
-      if (notesChanged || foldersChanged || metadataChanged) {
+      if (notesChanged || foldersChanged || metadataChanged || dictionaryChanged) {
         this.applyingRemote = true;
         try {
           await this.host.applyRemote({
             notes: merged.notes,
             folders: merged.folders,
             metadata: merged.metadata,
+            dictionary: dictionaryMerge.dictionary,
           });
         } finally {
           this.applyingRemote = false;
         }
       }
 
-      if ((merged.noteUploads.length || merged.folderUploads.length || merged.uploadMetadata) && !this.paused) {
+      if ((merged.noteUploads.length || merged.folderUploads.length || merged.uploadMetadata || dictionaryMerge.upload) && !this.paused) {
         this.scheduleWrite(FIRESTORE_STRUCTURAL_DEBOUNCE_MS);
       }
       this.refreshStatus();
@@ -503,11 +559,13 @@ export class FirebaseSyncEngine {
         this.remoteWorkspace,
         this.mergeContext(snapshot),
       );
+      const dictionaryMerge = mergeDictionary(snapshot.dictionary ?? emptyDictionary(), this.remoteDictionary);
       await this.commitUploads(
         this.user.uid,
         merged.noteUploads,
         merged.folderUploads,
         merged.uploadMetadata ? merged.metadata : null,
+        dictionaryMerge.upload ? dictionaryMerge.dictionary : null,
       );
       await this.clearCommittedDirty(merged.noteUploads, merged.folderUploads);
       this.dirtyNoteIds.clear();
@@ -535,6 +593,7 @@ export class FirebaseSyncEngine {
     notes: CloudNote[],
     folders: CloudFolder[],
     metadata: OrgNotesMetadata | null,
+    dictionary: PersonalDictionary | null = null,
   ): Promise<void> {
     if (!this.db) return;
     const committedNoteIds = notes.map((note) => note.id);
@@ -557,6 +616,15 @@ export class FirebaseSyncEngine {
         batch.set(doc(this.db!, 'users', uid, 'meta', 'workspace'), workspaceToCloud(metadata));
       });
     }
+    if (dictionary) {
+      this.pendingDictionary = true;
+      ops.push((batch) => {
+        batch.set(doc(this.db!, 'users', uid, 'settings', 'dictionary'), {
+          words: dictionary.words,
+          updated: dictionary.updated,
+        });
+      });
+    }
 
     try {
       for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
@@ -575,11 +643,16 @@ export class FirebaseSyncEngine {
         this.dirtyFolderPaths.delete(folder.path);
       }
       if (metadata) this.remoteWorkspace = workspaceToCloud(metadata);
+      if (dictionary) {
+        this.remoteDictionary = parseDictionary(dictionary);
+        this.pendingDictionary = false;
+      }
     } catch (error) {
       throw error;
     } finally {
       for (const id of committedNoteIds) this.pendingNoteIds.delete(id);
       for (const path of committedFolderPaths) this.pendingFolderPaths.delete(path);
+      if (dictionary) this.pendingDictionary = false;
     }
   }
 
@@ -625,6 +698,7 @@ export class FirebaseSyncEngine {
         notes: nextNotes,
         folders: nextFolders,
         metadata: snapshot.metadata,
+        dictionary: snapshot.dictionary ?? emptyDictionary(),
       });
     } finally {
       this.applyingRemote = false;
@@ -657,7 +731,8 @@ export class FirebaseSyncEngine {
       || this.writing
       || this.migrating
       || this.pendingNoteIds.size > 0
-      || this.pendingFolderPaths.size > 0;
+      || this.pendingFolderPaths.size > 0
+      || this.pendingDictionary;
   }
 
   private refreshStatus(forceOffline = false): void {
@@ -689,6 +764,7 @@ export class FirebaseSyncEngine {
   private setWriteError(error: unknown): void {
     this.pendingNoteIds.clear();
     this.pendingFolderPaths.clear();
+    this.pendingDictionary = false;
     this.setState({
       status: 'error',
       message: cloudErrorMessage(error),

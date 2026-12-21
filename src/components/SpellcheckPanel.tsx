@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   applySpellReplacement,
+  canAddSpellTokenToDictionary,
   checkSpanishNote,
+  filterSpellIssuesByDictionary,
+  flaggedSpellToken,
+  issueMatchesDictionaryWord,
   reindexSpellIssues,
   resolveSpellIssue,
   SPELLCHECK_ERROR,
@@ -11,7 +15,9 @@ import { IconClose } from './Icons';
 
 export function SpellcheckPanel(props: {
   body: string;
+  dictionary: string[];
   onBody: (body: string) => void;
+  onAddDictionaryWord: (word: string) => void;
   open: boolean;
   onClose: () => void;
 }) {
@@ -22,7 +28,9 @@ export function SpellcheckPanel(props: {
   const [issues, setIssues] = useState<SpellIssue[]>([]);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef(props.body);
+  const dictionaryRef = useRef(props.dictionary);
   bodyRef.current = props.body;
+  dictionaryRef.current = props.dictionary;
 
   useEffect(() => {
     if (!props.open) return;
@@ -47,12 +55,21 @@ export function SpellcheckPanel(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.open]);
 
+  useEffect(() => {
+    if (!props.open || !checked) return;
+    setIssues((current) => {
+      const next = filterSpellIssuesByDictionary(bodyRef.current, current, dictionaryRef.current);
+      if (next.length === 0 && current.length > 0) setFoundCount(0);
+      return next;
+    });
+  }, [props.dictionary, props.open, checked]);
+
   const runCheck = async () => {
     setBusy(true);
     setError('');
     setChecked(false);
     try {
-      const next = await checkSpanishNote(bodyRef.current);
+      const next = await checkSpanishNote(bodyRef.current, fetch, dictionaryRef.current);
       setIssues(next);
       setFoundCount(next.length);
       setChecked(true);
@@ -79,6 +96,25 @@ export function SpellcheckPanel(props: {
     setIssues((current) => current.filter((item) => item.id !== id));
   };
 
+  const tokenForIssue = (issue: SpellIssue) => {
+    const extracted = flaggedSpellToken(props.body, issue.offset, issue.length);
+    if (extracted) return extracted;
+    const resolved = resolveSpellIssue(props.body, issue);
+    if (!resolved) return issue.snippet.trim();
+    return flaggedSpellToken(props.body, resolved.offset, resolved.length);
+  };
+
+  const addIssueToDictionary = (issue: SpellIssue) => {
+    const token = tokenForIssue(issue);
+    if (!canAddSpellTokenToDictionary(token)) return;
+    props.onAddDictionaryWord(token);
+    setIssues((current) => {
+      const next = current.filter((item) => !issueMatchesDictionaryWord(props.body, item, token));
+      if (next.length === 0) setFoundCount(0);
+      return next;
+    });
+  };
+
   const visibleIssues = issues;
   const clean = checked && !busy && !error && foundCount === 0;
   const cleared = checked && !busy && !error && foundCount > 0 && visibleIssues.length === 0;
@@ -103,27 +139,40 @@ export function SpellcheckPanel(props: {
             {visibleIssues.length === 1 ? '1 posible error' : `${visibleIssues.length} posibles errores`}
           </p>
           <ul className="spellcheck-list">
-            {visibleIssues.map((issue) => (
-              <li key={issue.id} className="spellcheck-item">
-                <p className="spellcheck-snippet">{issue.snippet}</p>
-                <p className="spellcheck-message">{issue.message}</p>
-                <div className="spellcheck-actions">
-                  {issue.replacements.map((replacement) => (
-                    <button
-                      key={`${issue.id}-${replacement}`}
-                      type="button"
-                      className="spellcheck-pill"
-                      onClick={() => applyFix(issue, replacement)}
-                    >
-                      {replacement}
+            {visibleIssues.map((issue) => {
+              const token = tokenForIssue(issue);
+              const canAdd = canAddSpellTokenToDictionary(token);
+              return (
+                <li key={issue.id} className="spellcheck-item">
+                  <p className="spellcheck-snippet">{issue.snippet}</p>
+                  <p className="spellcheck-message">{issue.message}</p>
+                  <div className="spellcheck-actions">
+                    {issue.replacements.map((replacement) => (
+                      <button
+                        key={`${issue.id}-${replacement}`}
+                        type="button"
+                        className="spellcheck-pill"
+                        onClick={() => applyFix(issue, replacement)}
+                      >
+                        {replacement}
+                      </button>
+                    ))}
+                    {canAdd && (
+                      <button
+                        type="button"
+                        className="spellcheck-dictionary"
+                        onClick={() => addIssueToDictionary(issue)}
+                      >
+                        Agregar al diccionario
+                      </button>
+                    )}
+                    <button type="button" className="spellcheck-ignore" onClick={() => ignoreIssue(issue.id)}>
+                      Ignorar
                     </button>
-                  ))}
-                  <button type="button" className="spellcheck-ignore" onClick={() => ignoreIssue(issue.id)}>
-                    Ignorar
-                  </button>
-                </div>
-              </li>
-            ))}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </>
       )}

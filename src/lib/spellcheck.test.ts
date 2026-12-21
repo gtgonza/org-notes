@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   applySpellReplacement,
+  canAddSpellTokenToDictionary,
+  filterSpellIssuesByDictionary,
+  flaggedSpellToken,
+  issueMatchesDictionaryWord,
   issuesFromLanguageTool,
   maskNoteForSpellcheck,
   reindexSpellIssues,
@@ -143,5 +147,92 @@ describe('spellcheck replacement helpers', () => {
     expect(issues).toHaveLength(1);
     expect(issues[0]?.snippet).toBe('anunsio');
     expect(issues[0]?.replacements).toEqual(['anunció', 'anuncio', 'anuncios', 'anunciaba']);
+  });
+});
+
+describe('personal dictionary spellcheck helpers', () => {
+  const note = 'El informe de ENAP y enap menciona la taza de interes.';
+
+  it('extracts the flagged token and only allows single words or acronyms', () => {
+    const offset = note.indexOf('ENAP');
+    expect(flaggedSpellToken(note, offset, 'ENAP'.length)).toBe('ENAP');
+    expect(canAddSpellTokenToDictionary('ENAP')).toBe(true);
+    expect(canAddSpellTokenToDictionary('  Org  ')).toBe(true);
+    expect(canAddSpellTokenToDictionary('la taza de interes')).toBe(false);
+    expect(canAddSpellTokenToDictionary('')).toBe(false);
+    expect(canAddSpellTokenToDictionary('a'.repeat(41))).toBe(false);
+  });
+
+  it('filters LanguageTool spelling matches for dictionary words, including acronyms', () => {
+    const enap = note.indexOf('ENAP');
+    const enapLower = note.indexOf('enap');
+    const taza = note.indexOf('taza');
+    const grammar = note.indexOf('la taza');
+    const payload = {
+      matches: [
+        {
+          offset: enap,
+          length: 4,
+          message: 'Posible error ortográfico.',
+          replacements: [{ value: 'ENAP' }],
+          rule: { id: 'MORFOLOGIK_RULE_ES', issueType: 'misspelling', category: { id: 'TYPOS' } },
+        },
+        {
+          offset: enapLower,
+          length: 4,
+          message: 'Posible error ortográfico.',
+          replacements: [],
+          rule: { id: 'MORFOLOGIK_RULE_ES', issueType: 'misspelling', category: { id: 'TYPOS' } },
+        },
+        {
+          offset: taza,
+          length: 4,
+          message: 'Posible error ortográfico.',
+          replacements: [{ value: 'tasa' }],
+          rule: { id: 'MORFOLOGIK_RULE_ES', issueType: 'misspelling', category: { id: 'TYPOS' } },
+        },
+        {
+          offset: grammar,
+          length: 'la taza de interes'.length,
+          message: 'Revisa la concordancia.',
+          replacements: [],
+          rule: { id: 'AGREEMENT', issueType: 'grammar', category: { id: 'GRAMMAR' } },
+        },
+      ],
+    };
+
+    const issues = issuesFromLanguageTool(note, payload, ['ENAP']);
+    expect(issues.map((issue) => issue.snippet)).toEqual(['taza', 'la taza de interes']);
+  });
+
+  it('removes every open issue that refers to the same dictionary word', () => {
+    const issues: SpellIssue[] = [
+      {
+        id: 'a',
+        offset: note.indexOf('ENAP'),
+        length: 4,
+        snippet: 'ENAP',
+        message: 'Ortografía',
+        replacements: [],
+      },
+      {
+        id: 'b',
+        offset: note.indexOf('enap'),
+        length: 4,
+        snippet: 'enap',
+        message: 'Ortografía',
+        replacements: [],
+      },
+      {
+        id: 'c',
+        offset: note.indexOf('taza'),
+        length: 4,
+        snippet: 'taza',
+        message: 'Ortografía',
+        replacements: ['tasa'],
+      },
+    ];
+    expect(issueMatchesDictionaryWord(note, issues[0], 'enap')).toBe(true);
+    expect(filterSpellIssuesByDictionary(note, issues, ['ENAP']).map((issue) => issue.id)).toEqual(['c']);
   });
 });
