@@ -1563,21 +1563,6 @@ button.mobile-only,
   .calendar-chips { display: none; }
 }
 
-.spellcheck {
-  position: relative;
-}
-
-.spellcheck-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.32rem;
-}
-
-.spellcheck-btn.active {
-  background: var(--hover);
-  color: var(--ink);
-}
-
 .spellcheck-panel {
   position: absolute;
   top: calc(100% + 8px);
@@ -1988,8 +1973,4 @@ button.mobile-only,
     min-height: 2.4rem;
   }
   .pendientes-pane { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
-  .spellcheck-panel {
-    right: auto;
-    left: 0;
-  }
 }

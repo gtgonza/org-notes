@@ -96,7 +96,7 @@ import { Sidebar } from './components/Sidebar';
 import { PendientesView, type PendientesMode } from './components/Pendientes';
 import { UndoToast } from './components/Toast';
 import { DocumentEditor } from './components/DocumentEditor';
-import { SpellcheckControl } from './components/SpellcheckPanel';
+import { SpellcheckPanel } from './components/SpellcheckPanel';
 import { IconChevron, IconMenu, IconMore } from './components/Icons';
 
 type Route = { kind: 'home' } | { kind: 'note'; slug: string } | { kind: 'todos'; mode: PendientesMode };
@@ -910,7 +910,14 @@ function NoteView(props: {
     [note.body, props.notes, props.folded, props.globalFold],
   );
   const [menuOpen, setMenuOpen] = useState(false);
+  const [spellcheckOpen, setSpellcheckOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const closeSpellcheck = useCallback(() => setSpellcheckOpen(false), []);
+
+  useEffect(() => {
+    setMenuOpen(false);
+    setSpellcheckOpen(false);
+  }, [note.id]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -967,7 +974,6 @@ function NoteView(props: {
             <button className={`pill ${mode === 'preview' ? 'active' : ''}`} onClick={() => props.onMode('preview')}>Vista</button>
             <button className={`pill desktop-only ${mode === 'split' ? 'active' : ''}`} onClick={() => props.onMode('split')}>Dividido</button>
           </div>
-          <SpellcheckControl key={note.id} body={note.body} onBody={props.onBody} />
           <button className="text-btn desktop-only" onClick={props.onCycleFold} title="Cambiar plegado">
             {globalFoldLabel(props.globalFold)}
           </button>
@@ -985,6 +991,7 @@ function NoteView(props: {
                 <button className="mobile-only" onClick={() => { setMenuOpen(false); props.onCycleFold(); }}>
                   {globalFoldLabel(props.globalFold)}
                 </button>
+                <button onClick={() => { setMenuOpen(false); setSpellcheckOpen(true); }}>Ortografía</button>
                 <button onClick={() => { setMenuOpen(false); props.onExport(); }}>Exportar</button>
                 <button className="mobile-only" onClick={() => { setMenuOpen(false); props.onTheme(props.theme === 'light' ? 'dark' : 'light'); }}>
                   {props.theme === 'light' ? 'Oscuro' : 'Claro'}
@@ -992,6 +999,13 @@ function NoteView(props: {
                 <button className="danger-item" onClick={() => { setMenuOpen(false); props.onDelete(); }}>Eliminar</button>
               </div>
             )}
+            <SpellcheckPanel
+              key={note.id}
+              body={note.body}
+              onBody={props.onBody}
+              open={spellcheckOpen}
+              onClose={closeSpellcheck}
+            />
           </div>
         </div>
       </header>

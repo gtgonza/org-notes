@@ -204,13 +204,3 @@ export function IconMove(props: IconProps) {
     </Svg>
   );
 }
-
-export function IconSpellcheck(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="M5 16.5 9.2 6.5h1.7L15.1 16.5" />
-      <path d="M6.6 13.2h6.9" />
-      <path d="m15.4 14.6 1.7 1.7 3.4-3.8" />
-    </Svg>
-  );
-}
