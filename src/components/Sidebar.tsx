@@ -28,7 +28,6 @@ import {
   IconSettings,
   IconStar,
   IconSun,
-  IconSync,
   IconTodos,
   IconTrash,
 } from './Icons';
@@ -317,7 +316,7 @@ function SidebarExpanded(props: SidebarProps) {
           <span>Ajustes</span>
         </button>
         <button className="side-action" onClick={props.onSync} title="Sincronización en la nube">
-          <IconSync size={19} />
+          <span className={`sync-indicator ${props.syncStatus}`} aria-hidden="true" />
           <span>{syncLabel(props.syncStatus, props.syncMessage)}</span>
         </button>
       </div>
@@ -604,9 +603,9 @@ function RowMenu(props: { children: ReactNode; onClose: () => void }) {
 
 function syncLabel(status: SyncStatus, message: string) {
   if (message) return message;
-  if (status === 'synced') return 'En tiempo real';
+  if (status === 'synced') return 'Al día';
   if (status === 'offline') return 'Sin conexión';
-  if (status === 'syncing') return 'Sincronizando…';
+  if (status === 'syncing') return 'Guardando…';
   if (status === 'error') return 'Error al sincronizar';
   return 'Conectar nube';
 }

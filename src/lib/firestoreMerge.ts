@@ -31,6 +31,8 @@ export interface MergeContext {
   activeNoteId?: string | null;
   pendingNoteIds?: Iterable<string>;
   pendingFolderPaths?: Iterable<string>;
+  dirtyNoteIds?: Iterable<string>;
+  dirtyFolderPaths?: Iterable<string>;
   skipNoteIds?: Iterable<string>;
 }
 
@@ -207,7 +209,7 @@ export function mergeFolder(
   if (local && !remote) return { folder: local, upload: true };
   if (!local || !remote) return { folder: local ?? null, upload: false };
 
-  if (isPendingFolder(local.path, ctx)) {
+  if (shouldProtectLocalFolder(local, ctx)) {
     return { folder: local, upload: local.deleted !== remote.deleted || local.updated > remote.updated };
   }
 
@@ -305,11 +307,15 @@ function shouldSkipNote(id: string, ctx: MergeContext): boolean {
 
 function shouldProtectLocalNote(local: Note, ctx: MergeContext): boolean {
   if (new Set(ctx.pendingNoteIds ?? []).has(local.id)) return true;
-  return Boolean(ctx.activeNoteId && ctx.activeNoteId === local.id && local.dirty);
+  if (new Set(ctx.dirtyNoteIds ?? []).has(local.id)) return true;
+  return false;
 }
 
-function isPendingFolder(path: string, ctx: MergeContext): boolean {
-  return new Set([...(ctx.pendingFolderPaths ?? [])].map(normalizeFolder)).has(normalizeFolder(path));
+function shouldProtectLocalFolder(local: Folder, ctx: MergeContext): boolean {
+  const path = normalizeFolder(local.path);
+  if (new Set([...(ctx.pendingFolderPaths ?? [])].map(normalizeFolder)).has(path)) return true;
+  if (new Set([...(ctx.dirtyFolderPaths ?? [])].map(normalizeFolder)).has(path)) return true;
+  return false;
 }
 
 function remoteWinsTie(local: Note, remote: CloudNote): boolean {
