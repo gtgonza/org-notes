@@ -12,12 +12,17 @@ export interface MockGithubOptions {
   files?: Record<string, string>;
   statusFor?: (info: { method: string; path: string; count: number }) => number | null;
   retryAfter?: string;
+  delayMs?: number;
+  conflictOnce?: boolean;
+  onConflictOnce?: () => void;
 }
 
 export interface MockGithub {
   files: Map<string, StoredFile>;
   commits: Array<{ sha: string; message: string; paths: string[] }>;
   calls: Array<{ method: string; path: string }>;
+  overlappingWrites: number;
+  maxOverlappingWrites: number;
   fetch: typeof fetch;
   setFile: (path: string, content: string) => void;
   deleteFile: (path: string) => void;
@@ -31,9 +36,14 @@ export function createMockGithub(options: MockGithubOptions = {}): MockGithub {
   const blobs = new Map<string, string>();
   const commits: Array<{ sha: string; message: string; paths: string[] }> = [];
   const calls: Array<{ method: string; path: string }> = [];
+  const pendingTrees = new Map<string, Map<string, StoredFile>>();
+  const pendingCommits = new Map<string, { treeSha: string; message: string }>();
   let shaCounter = 1;
   let headSha: string | null = null;
   let treeSha: string | null = null;
+  let conflictArmed = Boolean(options.conflictOnce);
+  let overlappingWrites = 0;
+  let maxOverlappingWrites = 0;
 
   const nextSha = (prefix: string) => `${prefix}${shaCounter++}`;
 
@@ -58,7 +68,31 @@ export function createMockGithub(options: MockGithubOptions = {}): MockGithub {
       headers: { 'Content-Type': 'application/json', ...(headers ?? {}) },
     });
 
+  const cloneFiles = () => new Map([...files.entries()].map(([path, file]) => [path, { ...file }]));
+
+  const mock: MockGithub = {
+    files,
+    commits,
+    calls,
+    overlappingWrites: 0,
+    maxOverlappingWrites: 0,
+    fetch: async () => new Response(null, { status: 500 }),
+    setFile: (path, content) => {
+      remember(path, content);
+      headSha = nextSha('commit');
+      treeSha = nextSha('tree');
+      commits.push({ sha: headSha, message: 'remote edit', paths: [path] });
+    },
+    deleteFile: (path) => {
+      files.delete(path);
+      headSha = nextSha('commit');
+      treeSha = nextSha('tree');
+      commits.push({ sha: headSha, message: 'remote delete', paths: [path] });
+    },
+  };
+
   const fetchImpl: typeof fetch = async (input, init) => {
+    if (options.delayMs) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
     const url = new URL(String(input));
     const method = (init?.method ?? 'GET').toUpperCase();
     const path = `${url.pathname}${url.search}`;
@@ -89,8 +123,12 @@ export function createMockGithub(options: MockGithubOptions = {}): MockGithub {
 
     const commitMatch = url.pathname.match(new RegExp(`^${prefix}/git/commits/([^/]+)$`));
     if (method === 'GET' && commitMatch) {
+      const sha = commitMatch[1];
+      if (sha === headSha && treeSha) return json(200, { sha, tree: { sha: treeSha } });
+      const pending = pendingCommits.get(sha);
+      if (pending) return json(200, { sha, tree: { sha: pending.treeSha } });
       if (!treeSha) return json(404, { message: 'Not Found' });
-      return json(200, { sha: commitMatch[1], tree: { sha: treeSha } });
+      return json(200, { sha, tree: { sha: treeSha } });
     }
 
     if (method === 'GET' && url.pathname === `${prefix}/git/trees/${branch}`) {
@@ -118,37 +156,74 @@ export function createMockGithub(options: MockGithubOptions = {}): MockGithub {
     }
 
     if (method === 'POST' && url.pathname === `${prefix}/git/trees`) {
-      const body = JSON.parse(String(init?.body ?? '{}')) as {
-        tree: Array<{ path: string; sha: string | null }>;
-      };
-      for (const entry of body.tree) {
-        if (entry.sha == null) {
-          files.delete(entry.path);
-          continue;
+      overlappingWrites += 1;
+      maxOverlappingWrites = Math.max(maxOverlappingWrites, overlappingWrites);
+      mock.overlappingWrites = overlappingWrites;
+      mock.maxOverlappingWrites = maxOverlappingWrites;
+      try {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          base_tree?: string;
+          tree: Array<{ path: string; sha: string | null }>;
+        };
+        const nextFiles = body.base_tree ? cloneFiles() : new Map<string, StoredFile>();
+        for (const entry of body.tree) {
+          if (entry.sha == null) {
+            if (!nextFiles.has(entry.path)) {
+              return json(422, { message: 'GitRPC::BadObjectState' });
+            }
+            nextFiles.delete(entry.path);
+            continue;
+          }
+          const content = blobs.get(entry.sha);
+          if (content == null) return json(422, { message: 'Invalid blob' });
+          nextFiles.set(entry.path, { content, sha: entry.sha });
         }
-        const content = blobs.get(entry.sha);
-        if (content == null) return json(422, { message: 'Invalid blob' });
-        files.set(entry.path, { content, sha: entry.sha });
+        const createdTree = nextSha('tree');
+        pendingTrees.set(createdTree, nextFiles);
+        return json(201, { sha: createdTree });
+      } finally {
+        overlappingWrites -= 1;
+        mock.overlappingWrites = overlappingWrites;
       }
-      treeSha = nextSha('tree');
-      return json(201, { sha: treeSha });
     }
 
     if (method === 'POST' && url.pathname === `${prefix}/git/commits`) {
-      const body = JSON.parse(String(init?.body ?? '{}')) as { message: string };
-      headSha = nextSha('commit');
-      commits.push({ sha: headSha, message: body.message, paths: [...files.keys()] });
-      return json(201, { sha: headSha });
+      const body = JSON.parse(String(init?.body ?? '{}')) as { message: string; tree: string };
+      const commitSha = nextSha('commit');
+      pendingCommits.set(commitSha, { treeSha: body.tree, message: body.message });
+      return json(201, { sha: commitSha });
     }
 
     if (method === 'PATCH' && url.pathname === `${prefix}/git/refs/heads/${branch}`) {
       const body = JSON.parse(String(init?.body ?? '{}')) as { sha: string };
+      if (conflictArmed) {
+        conflictArmed = false;
+        options.onConflictOnce?.();
+        mock.setFile('conflicto-remoto.md', '# Remoto\n');
+        return json(409, { message: 'Update is not a fast forward' });
+      }
+      const pending = pendingCommits.get(body.sha);
+      const nextFiles = pending ? pendingTrees.get(pending.treeSha) : null;
+      if (pending && nextFiles) {
+        files.clear();
+        for (const [filePath, file] of nextFiles) files.set(filePath, file);
+        treeSha = pending.treeSha;
+        commits.push({ sha: body.sha, message: pending.message, paths: [...files.keys()] });
+      }
       headSha = body.sha;
       return json(200, { object: { sha: headSha } });
     }
 
     if (method === 'POST' && url.pathname === `${prefix}/git/refs`) {
       const body = JSON.parse(String(init?.body ?? '{}')) as { sha: string };
+      const pending = pendingCommits.get(body.sha);
+      const nextFiles = pending ? pendingTrees.get(pending.treeSha) : null;
+      if (pending && nextFiles) {
+        files.clear();
+        for (const [filePath, file] of nextFiles) files.set(filePath, file);
+        treeSha = pending.treeSha;
+        commits.push({ sha: body.sha, message: pending.message, paths: [...files.keys()] });
+      }
       headSha = body.sha;
       return json(201, { object: { sha: headSha } });
     }
@@ -182,24 +257,8 @@ export function createMockGithub(options: MockGithubOptions = {}): MockGithub {
     return json(404, { message: `Unhandled ${method} ${path}` });
   };
 
-  return {
-    files,
-    commits,
-    calls,
-    fetch: fetchImpl,
-    setFile: (path, content) => {
-      remember(path, content);
-      headSha = nextSha('commit');
-      treeSha = nextSha('tree');
-      commits.push({ sha: headSha, message: 'remote edit', paths: [path] });
-    },
-    deleteFile: (path) => {
-      files.delete(path);
-      headSha = nextSha('commit');
-      treeSha = nextSha('tree');
-      commits.push({ sha: headSha, message: 'remote delete', paths: [path] });
-    },
-  };
+  mock.fetch = fetchImpl;
+  return mock;
 }
 
 function decode(content: string): string {

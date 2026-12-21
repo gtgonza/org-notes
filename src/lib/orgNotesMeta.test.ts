@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyMetadata, mergeMetadata, parseMetadata, serializeMetadata } from './orgNotesMeta';
+import { emptyMetadata, mergeMetadata, parseMetadata, serializeMetadata, stripDeletedFolders } from './orgNotesMeta';
 
 describe('org-notes metadata', () => {
   it('parses and serializes a human-readable metadata file', () => {
@@ -48,5 +48,20 @@ describe('org-notes metadata', () => {
     };
     const merged = mergeMetadata(null, emptyMetadata(), remote, { localDirty: false, lastSynced: false });
     expect(merged.pinnedFolders).toEqual(['Estudio']);
+  });
+
+  it('drops deleted sections from colors, pins, and empty folders', () => {
+    const stripped = stripDeletedFolders(
+      {
+        ...emptyMetadata(),
+        sectionColors: { '2026': '#6b7c5a', Estudio: '#4f7a72' },
+        pinnedFolders: ['2026', 'Estudio'],
+        emptyFolders: ['2026', 'Trabajo'],
+      },
+      ['2026'],
+    );
+    expect(stripped.sectionColors).toEqual({ Estudio: '#4f7a72' });
+    expect(stripped.pinnedFolders).toEqual(['Estudio']);
+    expect(stripped.emptyFolders).toEqual(['Trabajo']);
   });
 });

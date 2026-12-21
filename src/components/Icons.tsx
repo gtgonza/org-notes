@@ -70,8 +70,12 @@ export function IconTodos(props: IconProps) {
 export function IconSettings(props: IconProps) {
   return (
     <Svg {...props}>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M12 3.6v1.8M12 18.6v1.8M3.6 12h1.8M18.6 12h1.8M6.1 6.1l1.3 1.3M16.6 16.6l1.3 1.3M6.1 17.9l1.3-1.3M16.6 7.4l1.3-1.3" />
+      <path d="M4 7h16" />
+      <path d="M4 12h16" />
+      <path d="M4 17h16" />
+      <circle cx="8.2" cy="7" r="1.85" fill="currentColor" stroke="none" />
+      <circle cx="15.4" cy="12" r="1.85" fill="currentColor" stroke="none" />
+      <circle cx="10.6" cy="17" r="1.85" fill="currentColor" stroke="none" />
     </Svg>
   );
 }

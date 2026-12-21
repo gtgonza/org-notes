@@ -3,8 +3,9 @@ import { GithubError, isAuthError, isRateLimitError, isTransientError } from './
 import { hasPendingLocalChanges, reconcileAfterSync, runGithubSync, type SyncRunResult } from './sync';
 import { loadSyncState, saveSyncState, type PersistedSyncState } from './syncState';
 
-export const AUTO_PUSH_DEBOUNCE_MS = 4000;
-export const AUTO_PULL_INTERVAL_MS = 150_000;
+export const AUTO_PUSH_DEBOUNCE_MS = 1800;
+export const AUTO_STRUCTURAL_DEBOUNCE_MS = 300;
+export const AUTO_PULL_INTERVAL_MS = 75_000;
 export const FOCUS_PULL_THROTTLE_MS = 20_000;
 export const BACKOFF_BASE_MS = 2000;
 export const BACKOFF_MAX_MS = 60_000;
@@ -72,6 +73,7 @@ function formatClock(iso: string): string {
 export class AutoSyncEngine {
   private host: AutoSyncHost;
   private debounceMs: number;
+  private structuralDebounceMs: number;
   private intervalMs: number;
   private focusThrottleMs: number;
   private pushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -84,13 +86,21 @@ export class AutoSyncEngine {
   private stopped = true;
   private state: SyncEngineState;
   private persist: PersistedSyncState;
+  private idleWaiters: Array<() => void> = [];
 
   constructor(
     host: AutoSyncHost,
-    options?: { debounceMs?: number; intervalMs?: number; focusThrottleMs?: number; persist?: PersistedSyncState },
+    options?: {
+      debounceMs?: number;
+      structuralDebounceMs?: number;
+      intervalMs?: number;
+      focusThrottleMs?: number;
+      persist?: PersistedSyncState;
+    },
   ) {
     this.host = host;
     this.debounceMs = options?.debounceMs ?? AUTO_PUSH_DEBOUNCE_MS;
+    this.structuralDebounceMs = options?.structuralDebounceMs ?? AUTO_STRUCTURAL_DEBOUNCE_MS;
     this.intervalMs = options?.intervalMs ?? AUTO_PULL_INTERVAL_MS;
     this.focusThrottleMs = options?.focusThrottleMs ?? FOCUS_PULL_THROTTLE_MS;
     this.persist = options?.persist ?? safeLoadSyncState();
@@ -128,16 +138,27 @@ export class AutoSyncEngine {
   }
 
   notifyLocalChange(): void {
+    this.schedulePush(this.debounceMs);
+  }
+
+  notifyStructuralChange(): void {
+    this.schedulePush(this.structuralDebounceMs);
+  }
+
+  private schedulePush(delayMs: number): void {
     this.persist = { ...this.persist, pendingSync: true };
     safeSaveSyncState(this.persist);
     this.state = { ...this.state, pending: true };
     this.emit();
     if (!this.autoEnabled()) return;
+    if (this.inFlight) {
+      this.queued = this.queued ?? 'push';
+    }
     if (this.pushTimer) clearTimeout(this.pushTimer);
     this.pushTimer = setTimeout(() => {
       this.pushTimer = null;
       void this.requestSync('push');
-    }, this.debounceMs);
+    }, delayMs);
   }
 
   notifyFocus(): void {
@@ -160,7 +181,22 @@ export class AutoSyncEngine {
   async syncNow(): Promise<SyncEngineState> {
     this.state = { ...this.state, conflicts: [] };
     await this.requestSync('manual');
+    await this.waitForIdle();
     return this.state;
+  }
+
+  private waitForIdle(): Promise<void> {
+    if (!this.inFlight && !this.queued) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.idleWaiters.push(resolve);
+    });
+  }
+
+  private notifyIdle(): void {
+    if (this.inFlight || this.queued) return;
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    for (const waiter of waiters) waiter();
   }
 
   clearConflicts(): void {
@@ -171,7 +207,7 @@ export class AutoSyncEngine {
   markMetadataDirty(): void {
     this.persist = { ...this.persist, metadataDirty: true, pendingSync: true };
     safeSaveSyncState(this.persist);
-    this.notifyLocalChange();
+    this.notifyStructuralChange();
   }
 
   private autoEnabled(): boolean {
@@ -272,6 +308,7 @@ export class AutoSyncEngine {
       const queued = this.queued;
       this.queued = null;
       if (queued && !this.stopped) void this.requestSync(queued);
+      else this.notifyIdle();
     }
   }
 
