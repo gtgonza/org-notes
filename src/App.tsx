@@ -47,11 +47,10 @@ import {
 import { noteHasTag } from './lib/tags';
 import { searchNotes } from './lib/search';
 import { computeBacklinks } from './lib/backlinks';
-import { headingAtLine, parseHeadings } from './lib/markdown';
-import { globalFoldLabel, hiddenLineSet, nextGlobalFold, toggleFoldedLine } from './lib/fold';
+import { globalFoldLabel, nextGlobalFold, toggleFoldedLine } from './lib/fold';
+import { offsetForLine } from './lib/editor';
 import { collectTodos, cycleHeadingTodo, openTodos, setDueDateOnLine, toggleTodoOnLine } from './lib/todos';
-import { insertWikilink, resolveNote, suggestNotes, wikilinkQueryAt } from './lib/wikilinks';
-import { dateQueryAt, filterDateShortcuts, insertDueDateAt, todayIso } from './lib/dates';
+import { resolveNote } from './lib/wikilinks';
 import { switcherItems, type SwitcherItem } from './lib/switcher';
 import {
   restoreDeletedFolder,
@@ -91,12 +90,12 @@ import {
   renamedFolderPath,
   upsertFolder,
 } from './lib/folders';
-import { continueListOnEnter, indentListLine, isListLine } from './lib/lists';
 import { replaceFolderPrefix } from './lib/paths';
 import { folderName, liveFolderPaths, sectionColor, sectionLabel } from './lib/folderUi';
 import { Sidebar } from './components/Sidebar';
 import { PendientesView, type PendientesMode } from './components/Pendientes';
 import { UndoToast } from './components/Toast';
+import { DocumentEditor } from './components/DocumentEditor';
 import { IconChevron, IconMenu, IconMore } from './components/Icons';
 
 type Route = { kind: 'home' } | { kind: 'note'; slug: string } | { kind: 'todos'; mode: PendientesMode };
@@ -484,18 +483,10 @@ export default function App() {
           viewMode: s.viewMode === 'preview' ? 'edit' : 'preview',
         }));
       }
-      if (isMod(e) && e.key === 'Enter' && current) {
-        const active = document.activeElement;
-        if (active instanceof HTMLTextAreaElement && active.dataset.line) {
-          e.preventDefault();
-          const line = Number(active.dataset.line);
-          updateBody(current, toggleTodoOnLine(current.body, line));
-        }
-      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [current, updateBody]);
+  }, [current]);
 
   const showList = route.kind === 'home' || (!current && route.kind !== 'todos');
 
@@ -637,7 +628,24 @@ export default function App() {
               if (note) {
                 openNote(note);
                 window.setTimeout(() => {
-                  document.querySelector(`[data-line="${line}"]`)?.scrollIntoView({ block: 'center' });
+                  const marked = document.querySelector(`[data-line="${line}"]`);
+                  if (marked) {
+                    marked.scrollIntoView({ block: 'center' });
+                    return;
+                  }
+                  const editor = document.querySelector<HTMLTextAreaElement>('textarea.doc-editor');
+                  if (!editor) return;
+                  const offset = offsetForLine(editor.value, line);
+                  editor.focus();
+                  editor.setSelectionRange(offset, offset);
+                  const lineHeight = Number.parseFloat(window.getComputedStyle(editor).lineHeight) || 33;
+                  const top = editor.getBoundingClientRect().top + window.scrollY + line * lineHeight;
+                  window.scrollTo({ top: Math.max(0, top - window.innerHeight / 3), behavior: 'smooth' });
+                  const scroller = editor.closest('.main');
+                  if (scroller instanceof HTMLElement) {
+                    const localTop = editor.offsetTop + line * lineHeight;
+                    scroller.scrollTo({ top: Math.max(0, localTop - scroller.clientHeight / 3), behavior: 'smooth' });
+                  }
                 }, 50);
               }
             }}
@@ -978,7 +986,7 @@ function NoteView(props: {
       <div className={`workspace ${mode === 'split' ? 'split' : ''}`}>
         {showEdit && (
           <section className="pane">
-            <LineEditor
+            <DocumentEditor
               key={note.id}
               body={note.body}
               notes={props.notes}
@@ -989,8 +997,6 @@ function NoteView(props: {
               onBody={props.onBody}
               onToggleFold={props.onToggleFold}
               onCycleFold={props.onCycleFold}
-              onToggleTodo={props.onToggleTodo}
-              onWiki={props.onWiki}
             />
           </section>
         )}
@@ -1009,335 +1015,6 @@ function NoteView(props: {
         )}
       </div>
     </>
-  );
-}
-
-function LineEditor(props: {
-  body: string;
-  notes: Note[];
-  sectionColors: Record<string, string>;
-  folded: number[];
-  globalFold: GlobalFold;
-  mode: ViewMode;
-  onBody: (body: string) => void;
-  onToggleFold: (line: number) => void;
-  onCycleFold: () => void;
-  onToggleTodo: (line: number) => void;
-  onWiki: (target: string) => void;
-}) {
-  const lines = props.body.split('\n');
-  const hidden = hiddenLineSet(props.body, props.folded, props.globalFold);
-  const headings = new Map(parseHeadings(props.body).map((h) => [h.line, h.level]));
-  const [active, setActive] = useState(0);
-  const [cursor, setCursor] = useState(0);
-  const [wikiIndex, setWikiIndex] = useState(0);
-  const [dateIndex, setDateIndex] = useState(0);
-  const [wikiDismissed, setWikiDismissed] = useState(false);
-  const [dateDismissed, setDateDismissed] = useState(false);
-  const [pickingDate, setPickingDate] = useState(false);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
-
-  useEffect(() => {
-    setActive((current) => Math.min(current, Math.max(0, lines.length - 1)));
-  }, [props.body, lines.length]);
-
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    const resize = () => {
-      el.style.height = 'auto';
-      el.style.height = `${el.scrollHeight}px`;
-    };
-    el.focus();
-    const pos = Math.min(cursor, el.value.length);
-    el.setSelectionRange(pos, pos);
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(el.parentElement ?? el);
-    window.addEventListener('resize', resize);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', resize);
-    };
-  }, [active, lines[active], props.mode]);
-
-  const query = wikiDismissed ? null : wikilinkQueryAt(lines[active] ?? '', cursor);
-  const suggestions = query ? suggestNotes(query.query, props.notes) : [];
-  const dateQuery = dateDismissed || query ? null : dateQueryAt(lines[active] ?? '', cursor);
-  const dateOptions = dateQuery ? filterDateShortcuts(dateQuery.query) : [];
-  const wikiOpen = Boolean(query && suggestions.length > 0);
-  const dateOpen = Boolean(dateQuery);
-
-  const setLine = (index: number, value: string) => {
-    const next = [...lines];
-    next[index] = value;
-    props.onBody(next.join('\n'));
-  };
-
-  const applySuggestion = (title: string) => {
-    if (!query) return;
-    const inserted = insertWikilink(lines[active] ?? '', query.start, cursor, title);
-    setLine(active, inserted.text);
-    setCursor(inserted.cursor);
-    setWikiIndex(0);
-    window.requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      inputRef.current?.setSelectionRange(inserted.cursor, inserted.cursor);
-    });
-  };
-
-  const applyDueDate = (iso: string) => {
-    if (!dateQuery) return;
-    const inserted = insertDueDateAt(lines[active] ?? '', dateQuery.start, cursor, iso);
-    setLine(active, inserted.text);
-    setCursor(inserted.cursor);
-    setDateIndex(0);
-    setPickingDate(false);
-    setDateDismissed(true);
-    window.requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      inputRef.current?.setSelectionRange(inserted.cursor, inserted.cursor);
-    });
-  };
-
-  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>, index: number) => {
-    const value = lines[index] ?? '';
-    const start = e.currentTarget.selectionStart;
-    if (e.key === 'Tab' && !e.shiftKey && headingAtLine(props.body, index)) {
-      e.preventDefault();
-      props.onToggleFold(index);
-      return;
-    }
-    if (e.key === 'Tab' && isListLine(value) && !headingAtLine(props.body, index)) {
-      e.preventDefault();
-      const indented = indentListLine(value, e.shiftKey ? -1 : 1);
-      setLine(index, indented);
-      const delta = indented.length - value.length;
-      const nextCursor = Math.max(0, start + delta);
-      setCursor(nextCursor);
-      window.requestAnimationFrame(() => {
-        inputRef.current?.setSelectionRange(nextCursor, nextCursor);
-      });
-      return;
-    }
-    if (e.key === 'Tab' && e.shiftKey) {
-      e.preventDefault();
-      props.onCycleFold();
-      return;
-    }
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-      e.preventDefault();
-      props.onToggleTodo(index);
-      return;
-    }
-    if (wikiOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-      e.preventDefault();
-      setWikiIndex((index) => {
-        const delta = e.key === 'ArrowDown' ? 1 : -1;
-        return (index + delta + suggestions.length) % suggestions.length;
-      });
-      return;
-    }
-    if (dateOpen && !pickingDate && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-      e.preventDefault();
-      const total = dateOptions.length + 1;
-      setDateIndex((index) => {
-        const delta = e.key === 'ArrowDown' ? 1 : -1;
-        return (index + delta + total) % total;
-      });
-      return;
-    }
-    if ((e.key === 'Enter' || e.key === 'Tab') && wikiOpen) {
-      e.preventDefault();
-      applySuggestion(suggestions[wikiIndex]?.title ?? suggestions[0].title);
-      return;
-    }
-    if (e.key === 'Enter' && dateOpen && !pickingDate) {
-      e.preventDefault();
-      if (dateIndex >= dateOptions.length) setPickingDate(true);
-      else applyDueDate(dateOptions[dateIndex]?.iso ?? todayIso());
-      return;
-    }
-    if (e.key === 'Escape' && wikiOpen) {
-      e.preventDefault();
-      setWikiDismissed(true);
-      return;
-    }
-    if (e.key === 'Escape' && dateOpen) {
-      e.preventDefault();
-      setDateDismissed(true);
-      setPickingDate(false);
-      return;
-    }
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      const continued = continueListOnEnter(value, start);
-      const next = [...lines];
-      if (continued) {
-        next[index] = continued.current;
-        if (continued.exitList) {
-          props.onBody(next.join('\n'));
-          setActive(index);
-          setCursor(continued.cursor);
-          return;
-        }
-        next.splice(index + 1, 0, continued.next);
-        props.onBody(next.join('\n'));
-        setActive(index + 1);
-        setCursor(continued.cursor);
-        return;
-      }
-      next[index] = value.slice(0, start);
-      next.splice(index + 1, 0, value.slice(start));
-      props.onBody(next.join('\n'));
-      setActive(index + 1);
-      setCursor(0);
-      return;
-    }
-    if (e.key === 'Backspace' && start === 0 && index > 0) {
-      e.preventDefault();
-      const prev = lines[index - 1];
-      const next = [...lines];
-      next[index - 1] = prev + value;
-      next.splice(index, 1);
-      props.onBody(next.join('\n'));
-      setActive(index - 1);
-      setCursor(prev.length);
-      return;
-    }
-    if (e.key === 'ArrowUp' && index > 0) {
-      e.preventDefault();
-      let target = index - 1;
-      while (target > 0 && hidden.has(target)) target -= 1;
-      setActive(target);
-      setCursor(Math.min(start, (lines[target] ?? '').length));
-    }
-    if (e.key === 'ArrowDown' && index < lines.length - 1) {
-      e.preventDefault();
-      let target = index + 1;
-      while (target < lines.length - 1 && hidden.has(target)) target += 1;
-      setActive(target);
-      setCursor(Math.min(start, (lines[target] ?? '').length));
-    }
-  };
-
-  return (
-    <div className="lines">
-      {lines.map((line, index) => {
-        if (hidden.has(index)) return null;
-        const headingLevel = headings.get(index);
-        const heading = headingLevel != null;
-        return (
-          <div key={index} className={`line ${headingLevel != null ? `heading level-${Math.min(headingLevel, 3)}` : ''}`}>
-            {heading ? (
-              <button className="fold-btn" onClick={() => props.onToggleFold(index)} aria-label="Plegar sección">
-                <IconChevron
-                  size={18}
-                  className={`section-chevron ${props.folded.includes(index) || props.globalFold !== 'all' ? 'closed' : 'open'}`}
-                />
-              </button>
-            ) : (
-              <span />
-            )}
-            {active === index ? (
-              <div className="line-edit">
-                <textarea
-                  ref={inputRef}
-                  className="line-input"
-                  data-line={index}
-                  rows={1}
-                  value={line}
-                  onChange={(e) => {
-                    setLine(index, e.target.value);
-                    setCursor(e.target.selectionStart);
-                    setWikiDismissed(false);
-                    setDateDismissed(false);
-                    setWikiIndex(0);
-                    setDateIndex(0);
-                    e.currentTarget.style.height = 'auto';
-                    e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
-                  }}
-                  onClick={(e) => setCursor(e.currentTarget.selectionStart)}
-                  onKeyUp={(e) => setCursor(e.currentTarget.selectionStart)}
-                  onKeyDown={(e) => onKeyDown(e, index)}
-                  onPaste={(e) => {
-                    const text = e.clipboardData.getData('text');
-                    if (!text.includes('\n')) return;
-                    e.preventDefault();
-                    const start = e.currentTarget.selectionStart;
-                    const end = e.currentTarget.selectionEnd;
-                    const merged = line.slice(0, start) + text + line.slice(end);
-                    const parts = merged.split('\n');
-                    const next = [...lines];
-                    next.splice(index, 1, ...parts);
-                    props.onBody(next.join('\n'));
-                    setActive(index + parts.length - 1);
-                  }}
-                />
-                {wikiOpen && (
-                  <div className="suggest suggest-pop" role="listbox" aria-label="Notas">
-                    {suggestions.map((note, suggestionIndex) => (
-                      <button
-                        key={note.id}
-                        type="button"
-                        className={suggestionIndex === wikiIndex ? 'active' : ''}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => applySuggestion(note.title)}
-                      >
-                        <span className="suggest-hit">
-                          <strong>{note.title}</strong>
-                          <span className="section-chip compact" style={{ ['--section' as string]: sectionColor(note.folder ?? '', props.sectionColors) }}>
-                            <span className="section-dot" />
-                            {sectionLabel(note.folder ?? '')}
-                          </span>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {dateOpen && (
-                  <div className="suggest suggest-pop date-pop" role="listbox" aria-label="Fecha">
-                    {dateOptions.map((option, optionIndex) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        className={optionIndex === dateIndex ? 'active' : ''}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => applyDueDate(option.iso)}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      className={dateIndex === dateOptions.length ? 'active' : ''}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => setPickingDate(true)}
-                    >
-                      Elegir fecha…
-                    </button>
-                    {pickingDate && (
-                      <input
-                        className="date-native"
-                        type="date"
-                        autoFocus
-                        onChange={(e) => {
-                          if (e.target.value) applyDueDate(e.target.value);
-                        }}
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <button className="line-text" onClick={() => { setActive(index); setCursor(line.length); }}>
-                {line || ' '}
-              </button>
-            )}
-          </div>
-        );
-      })}
-    </div>
   );
 }
 
