@@ -1,0 +1,961 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AppSettings,
+  GithubSettings,
+  GlobalFold,
+  Note,
+  SyncConflict,
+  SyncStatus,
+  Theme,
+  ViewMode,
+} from './types';
+import {
+  getMeta,
+  loadAppSettings,
+  loadGithubSettings,
+  loadNotes,
+  saveAppSettings,
+  saveGithubSettings,
+  saveNote,
+  saveNotes,
+  setMeta,
+} from './lib/db';
+import { starterNotes } from './lib/starter';
+import { appendInboxEntry, createNote, findInbox, liveNotes, touchNote } from './lib/notes';
+import { collectAllTags, noteHasTag } from './lib/tags';
+import { searchNotes } from './lib/search';
+import { computeBacklinks } from './lib/backlinks';
+import { displayText, headingAtLine, parseHeadings } from './lib/markdown';
+import { globalFoldLabel, hiddenLineSet, nextGlobalFold, toggleFoldedLine } from './lib/fold';
+import { cycleHeadingTodo, openTodos, toggleTodoOnLine } from './lib/todos';
+import { insertWikilink, resolveNote, suggestNotes, wikilinkQueryAt } from './lib/wikilinks';
+import { renderMarkdown } from './lib/render';
+import { exportAllZip, exportNoteMarkdown } from './lib/export';
+import { runGithubSync, resolveConflictKeepLocal, resolveConflictKeepRemote } from './lib/sync';
+import { titleFromBody } from './lib/frontmatter';
+
+type Route = { kind: 'home' } | { kind: 'note'; slug: string } | { kind: 'todos' };
+
+function parseRoute(): Route {
+  const hash = window.location.hash.replace(/^#/, '') || '/';
+  if (hash.startsWith('/n/')) return { kind: 'note', slug: decodeURIComponent(hash.slice(3)) };
+  if (hash === '/pendientes') return { kind: 'todos' };
+  return { kind: 'home' };
+}
+
+function go(route: Route) {
+  if (route.kind === 'note') window.location.hash = `#/n/${encodeURIComponent(route.slug)}`;
+  else if (route.kind === 'todos') window.location.hash = '#/pendientes';
+  else window.location.hash = '#/';
+}
+
+function isMod(e: KeyboardEvent) {
+  return e.metaKey || e.ctrlKey;
+}
+
+export default function App() {
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [ready, setReady] = useState(false);
+  const [route, setRoute] = useState<Route>(parseRoute);
+  const [settings, setSettings] = useState<AppSettings>(loadAppSettings);
+  const [github, setGithub] = useState<GithubSettings>(loadGithubSettings);
+  const [query, setQuery] = useState('');
+  const [tag, setTag] = useState<string | null>(null);
+  const [folds, setFolds] = useState<Record<string, number[]>>({});
+  const [globalFold, setGlobalFold] = useState<GlobalFold>('all');
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
+  const [syncMessage, setSyncMessage] = useState('');
+  const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
+  const saveTimer = useRef<number | null>(null);
+
+  const current = useMemo(() => {
+    if (route.kind !== 'note') return null;
+    return notes.find((n) => !n.deleted && (n.slug === route.slug || n.id === route.slug)) ?? null;
+  }, [notes, route]);
+
+  const visibleNotes = useMemo(() => {
+    const hits = searchNotes(notes, query);
+    return hits.map((h) => h.note).filter((n) => (tag ? noteHasTag(n, tag) : true));
+  }, [notes, query, tag]);
+
+  const tags = useMemo(() => collectAllTags(notes), [notes]);
+  const backlinks = useMemo(() => computeBacklinks(notes), [notes]);
+  const todos = useMemo(() => openTodos(notes), [notes]);
+
+  useEffect(() => {
+    const onHash = () => setRoute(parseRoute());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', settings.theme === 'dark');
+    saveAppSettings(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    (async () => {
+      let stored = await loadNotes();
+      const seeded = await getMeta<boolean>('seeded');
+      if (!seeded && stored.filter((n) => !n.deleted).length === 0) {
+        stored = starterNotes();
+        await saveNotes(stored);
+        await setMeta('seeded', true);
+      }
+      const savedFolds = (await getMeta<Record<string, number[]>>('folds')) ?? {};
+      setNotes(stored);
+      setFolds(savedFolds);
+      setReady(true);
+      if (!window.location.hash) {
+        const last = stored.find((n) => n.id === settings.lastNoteId && !n.deleted);
+        if (last && window.innerWidth > 860) go({ kind: 'note', slug: last.slug });
+      }
+    })().catch((err) => {
+      console.error(err);
+      setReady(true);
+    });
+  }, [settings.lastNoteId]);
+
+  const persist = useCallback((next: Note) => {
+    setNotes((prev) => prev.map((n) => (n.id === next.id ? next : n)));
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      void saveNote(next);
+    }, 180);
+  }, []);
+
+  const persistNow = useCallback(async (nextNotes: Note[]) => {
+    setNotes(nextNotes);
+    await saveNotes(nextNotes);
+  }, []);
+
+  const openNote = useCallback((note: Note) => {
+    setSettings((s) => ({ ...s, lastNoteId: note.id }));
+    go({ kind: 'note', slug: note.slug });
+  }, []);
+
+  const openOrCreate = useCallback(
+    async (target: string) => {
+      const found = resolveNote(target, notes);
+      if (found) {
+        const note = notes.find((n) => n.id === found.id);
+        if (note) openNote(note);
+        return;
+      }
+      const created = createNote(target, notes, `# ${target}\n\n`);
+      const next = [...notes, created];
+      await persistNow(next);
+      openNote(created);
+    },
+    [notes, openNote, persistNow],
+  );
+
+  const updateBody = useCallback(
+    (note: Note, body: string) => {
+      persist(touchNote(note, { body, title: titleFromBody(body, note.title) }));
+    },
+    [persist],
+  );
+
+  const createBlank = useCallback(async () => {
+    const created = createNote('Nueva nota', notes);
+    await persistNow([...notes, created]);
+    setSettings((s) => ({ ...s, viewMode: 'edit' }));
+    openNote(created);
+  }, [notes, openNote, persistNow]);
+
+  const syncNow = useCallback(async () => {
+    if (!github.repo || !github.token) {
+      setSettingsOpen(true);
+      return;
+    }
+    if (!navigator.onLine) {
+      setSyncStatus('offline');
+      setSyncMessage('Sin conexión');
+      return;
+    }
+    setSyncStatus('syncing');
+    setSyncMessage('Sincronizando…');
+    try {
+      const result = await runGithubSync({
+        notes,
+        repo: github.repo,
+        branch: github.branch || 'main',
+        token: github.token,
+      });
+      if (result.conflicts.length) {
+        setConflicts(result.conflicts);
+        setSyncStatus('conflict');
+        setSyncMessage('Hay conflictos');
+        return;
+      }
+      await persistNow(result.notes);
+      setSyncStatus('ok');
+      setSyncMessage(result.pulled || result.pushed ? 'Sincronizado' : 'Al día');
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncMessage(err instanceof Error ? err.message : 'Error al sincronizar');
+    }
+  }, [github, notes, persistNow]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCaptureOpen(false);
+        setSwitcherOpen(false);
+        setSettingsOpen(false);
+      }
+      if (isMod(e) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCaptureOpen(true);
+      }
+      if (isMod(e) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setSwitcherOpen(true);
+      }
+      if (isMod(e) && e.key.toLowerCase() === 'e' && current) {
+        e.preventDefault();
+        setSettings((s) => ({
+          ...s,
+          viewMode: s.viewMode === 'preview' ? 'edit' : 'preview',
+        }));
+      }
+      if (isMod(e) && e.key === 'Enter' && current) {
+        const active = document.activeElement;
+        if (active instanceof HTMLTextAreaElement && active.dataset.line) {
+          e.preventDefault();
+          const line = Number(active.dataset.line);
+          updateBody(current, toggleTodoOnLine(current.body, line));
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [current, updateBody]);
+
+  const showList = route.kind === 'home' || (!current && route.kind !== 'todos');
+
+  if (!ready) {
+    return <div className="pane muted">Cargando notas…</div>;
+  }
+
+  return (
+    <div className={`app ${showList ? 'show-list' : ''}`}>
+      <aside className="sidebar">
+        <div className="brand">
+          <h1>Notas</h1>
+          <button className="text-btn" onClick={() => setSettings((s) => ({ ...s, theme: s.theme === 'light' ? 'dark' : 'light' }))}>
+            {settings.theme === 'light' ? 'Oscuro' : 'Claro'}
+          </button>
+        </div>
+        <input
+          className="search"
+          placeholder="Buscar"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <div className="nav-row">
+          <button className="pill" onClick={() => go({ kind: 'todos' })}>
+            Pendientes {todos.length ? `(${todos.length})` : ''}
+          </button>
+          <button className="pill" onClick={() => void createBlank()}>Nueva</button>
+          <button className="pill" onClick={() => setCaptureOpen(true)}>Captura</button>
+        </div>
+        {tags.length > 0 && (
+          <div className="tag-row">
+            {tags.map((item) => (
+              <button key={item} className={`pill ${tag === item ? 'active' : ''}`} onClick={() => setTag(tag === item ? null : item)}>
+                #{item}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="note-list">
+          {visibleNotes.map((note) => (
+            <button
+              key={note.id}
+              className={`note-item ${current?.id === note.id ? 'active' : ''}`}
+              onClick={() => openNote(note)}
+            >
+              <strong>{note.title}</strong>
+              <span>{new Date(note.updated).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+            </button>
+          ))}
+        </div>
+        <div className="nav-row">
+          <button className="text-btn" onClick={() => setSettingsOpen(true)}>Ajustes</button>
+          <button className="text-btn" onClick={() => void syncNow()}>Sincronizar</button>
+          <span className="sync-status">{syncLabel(syncStatus, syncMessage)}</span>
+        </div>
+      </aside>
+
+      <main className="main">
+        {route.kind === 'todos' ? (
+          <TodosView
+            todos={todos}
+            onBack={() => go({ kind: 'home' })}
+            onOpen={(id, line) => {
+              const note = notes.find((n) => n.id === id);
+              if (note) {
+                openNote(note);
+                window.setTimeout(() => {
+                  document.querySelector(`[data-line="${line}"]`)?.scrollIntoView({ block: 'center' });
+                }, 50);
+              }
+            }}
+            onToggle={(id, line) => {
+              const note = notes.find((n) => n.id === id);
+              if (note) persist(touchNote(note, { body: toggleTodoOnLine(note.body, line) }));
+            }}
+          />
+        ) : current ? (
+          <NoteView
+            note={current}
+            notes={notes}
+            mode={settings.viewMode}
+            theme={settings.theme}
+            folded={folds[current.id] ?? []}
+            globalFold={globalFold}
+            backlinks={backlinks.get(current.id) ?? []}
+            onMode={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
+            onTheme={(theme) => setSettings((s) => ({ ...s, theme }))}
+            onBack={() => go({ kind: 'home' })}
+            onBody={(body) => updateBody(current, body)}
+            onToggleFold={(line) => {
+              const next = { ...folds, [current.id]: toggleFoldedLine(folds[current.id] ?? [], line) };
+              setFolds(next);
+              setGlobalFold('all');
+              void setMeta('folds', next);
+            }}
+            onCycleFold={() => setGlobalFold((level) => nextGlobalFold(level))}
+            onToggleTodo={(line) => updateBody(current, toggleTodoOnLine(current.body, line))}
+            onCycleTodo={(line) => updateBody(current, cycleHeadingTodo(current.body, line))}
+            onWiki={(target) => void openOrCreate(target)}
+            onTag={(value) => {
+              setTag(value);
+              go({ kind: 'home' });
+            }}
+            onOpenBacklink={(id) => {
+              const note = notes.find((n) => n.id === id);
+              if (note) openNote(note);
+            }}
+            onExport={() => exportNoteMarkdown(current)}
+            onDelete={async () => {
+              if (!confirm(`¿Eliminar “${current.title}”?`)) return;
+              const next = notes.map((n) => (n.id === current.id ? { ...n, deleted: true, dirty: true, updated: new Date().toISOString() } : n));
+              await persistNow(next);
+              go({ kind: 'home' });
+            }}
+          />
+        ) : (
+          <div className="pane">
+            <p className="muted">Elige una nota o crea una nueva.</p>
+          </div>
+        )}
+      </main>
+
+      <button className="fab" onClick={() => setCaptureOpen(true)} aria-label="Captura rápida">+</button>
+
+      {captureOpen && (
+        <CaptureModal
+          onClose={() => setCaptureOpen(false)}
+          onCreate={async (title) => {
+            const created = createNote(title || 'Nueva nota', notes);
+            await persistNow([...notes, created]);
+            setCaptureOpen(false);
+            setSettings((s) => ({ ...s, viewMode: 'edit' }));
+            openNote(created);
+          }}
+          onInbox={async (text) => {
+            let inbox = findInbox(notes);
+            let next = notes;
+            if (!inbox) {
+              inbox = createNote('Inbox', notes, '# Inbox\n\n');
+              next = [...notes, inbox];
+            }
+            const updated = appendInboxEntry(inbox, text);
+            next = next.map((n) => (n.id === updated.id ? updated : n));
+            await persistNow(next);
+            setCaptureOpen(false);
+            openNote(updated);
+          }}
+        />
+      )}
+
+      {switcherOpen && (
+        <SwitcherModal
+          notes={liveNotes(notes)}
+          onClose={() => setSwitcherOpen(false)}
+          onPick={(note) => {
+            setSwitcherOpen(false);
+            openNote(note);
+          }}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          github={github}
+          onClose={() => setSettingsOpen(false)}
+          onSave={(next) => {
+            setGithub(next);
+            saveGithubSettings(next);
+          }}
+          onSync={() => void syncNow()}
+          onExportAll={() => void exportAllZip(notes)}
+        />
+      )}
+
+      {conflicts.length > 0 && (
+        <ConflictModal
+          conflicts={conflicts}
+          onKeepLocal={async (conflict) => {
+            const note = notes.find((n) => n.id === conflict.noteId);
+            if (!note) return;
+            const next = notes.map((n) => (n.id === note.id ? resolveConflictKeepLocal(n, conflict.remoteSha) : n));
+            await persistNow(next);
+            setConflicts((list) => list.filter((c) => c.noteId !== conflict.noteId));
+          }}
+          onKeepRemote={async (conflict) => {
+            const note = notes.find((n) => n.id === conflict.noteId);
+            if (!note) return;
+            const next = notes.map((n) => (n.id === note.id ? resolveConflictKeepRemote(n, conflict) : n));
+            await persistNow(next);
+            setConflicts((list) => list.filter((c) => c.noteId !== conflict.noteId));
+          }}
+          onKeepBoth={async (conflict) => {
+            const note = notes.find((n) => n.id === conflict.noteId);
+            if (!note) return;
+            const copy = createNote(`${note.title} (local)`, notes, note.body);
+            const resolved = resolveConflictKeepRemote(note, conflict);
+            await persistNow([...notes.map((n) => (n.id === note.id ? resolved : n)), copy]);
+            setConflicts((list) => list.filter((c) => c.noteId !== conflict.noteId));
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function syncLabel(status: SyncStatus, message: string) {
+  if (message) return message;
+  if (status === 'ok') return 'Al día';
+  if (status === 'offline') return 'Sin conexión';
+  return '';
+}
+
+function NoteView(props: {
+  note: Note;
+  notes: Note[];
+  mode: ViewMode;
+  theme: Theme;
+  folded: number[];
+  globalFold: GlobalFold;
+  backlinks: { fromId: string; fromTitle: string; snippet: string }[];
+  onMode: (mode: ViewMode) => void;
+  onTheme: (theme: Theme) => void;
+  onBack: () => void;
+  onBody: (body: string) => void;
+  onToggleFold: (line: number) => void;
+  onCycleFold: () => void;
+  onToggleTodo: (line: number) => void;
+  onCycleTodo: (line: number) => void;
+  onWiki: (target: string) => void;
+  onTag: (tag: string) => void;
+  onOpenBacklink: (id: string) => void;
+  onExport: () => void;
+  onDelete: () => void;
+}) {
+  const { note, mode } = props;
+  const showEdit = mode === 'edit' || mode === 'split';
+  const showPreview = mode === 'preview' || mode === 'split';
+  const html = useMemo(
+    () => renderMarkdown(note.body, { notes: props.notes, foldedLines: props.folded, globalFold: props.globalFold }),
+    [note.body, props.notes, props.folded, props.globalFold],
+  );
+
+  return (
+    <>
+      <header className="topbar">
+        <div>
+          <button className="text-btn mobile-only" onClick={props.onBack}>← Notas</button>
+          <h2>{note.title}</h2>
+        </div>
+        <div className="toolbar">
+          <div className="mode-row">
+            <button className={`pill ${mode === 'edit' ? 'active' : ''}`} onClick={() => props.onMode('edit')}>Editar</button>
+            <button className={`pill ${mode === 'preview' ? 'active' : ''}`} onClick={() => props.onMode('preview')}>Vista</button>
+            <button className={`pill desktop-only ${mode === 'split' ? 'active' : ''}`} onClick={() => props.onMode('split')}>Dividido</button>
+          </div>
+          <button className="text-btn" onClick={props.onCycleFold}>{globalFoldLabel(props.globalFold)}</button>
+          <button className="text-btn desktop-only" onClick={props.onExport}>Exportar</button>
+          <button className="text-btn desktop-only" onClick={props.onDelete}>Eliminar</button>
+          <button className="text-btn mobile-only" onClick={() => props.onTheme(props.theme === 'light' ? 'dark' : 'light')}>
+            {props.theme === 'light' ? 'Oscuro' : 'Claro'}
+          </button>
+        </div>
+      </header>
+      <div className={`workspace ${mode === 'split' ? 'split' : ''}`}>
+        {showEdit && (
+          <section className="pane">
+            <LineEditor
+              body={note.body}
+              notes={props.notes}
+              folded={props.folded}
+              globalFold={props.globalFold}
+              mode={mode}
+              onBody={props.onBody}
+              onToggleFold={props.onToggleFold}
+              onCycleFold={props.onCycleFold}
+              onToggleTodo={props.onToggleTodo}
+              onWiki={props.onWiki}
+            />
+          </section>
+        )}
+        {showPreview && (
+          <section className="pane">
+            <Preview
+              html={html}
+              onToggleFold={props.onToggleFold}
+              onToggleTodo={props.onToggleTodo}
+              onWiki={props.onWiki}
+              onTag={props.onTag}
+              onCycleFold={props.onCycleFold}
+            />
+            <Backlinks items={props.backlinks} onOpen={props.onOpenBacklink} />
+          </section>
+        )}
+      </div>
+    </>
+  );
+}
+
+function LineEditor(props: {
+  body: string;
+  notes: Note[];
+  folded: number[];
+  globalFold: GlobalFold;
+  mode: ViewMode;
+  onBody: (body: string) => void;
+  onToggleFold: (line: number) => void;
+  onCycleFold: () => void;
+  onToggleTodo: (line: number) => void;
+  onWiki: (target: string) => void;
+}) {
+  const lines = props.body.split('\n');
+  const hidden = hiddenLineSet(props.body, props.folded, props.globalFold);
+  const headings = new Set(parseHeadings(props.body).map((h) => h.line));
+  const [active, setActive] = useState(0);
+  const [cursor, setCursor] = useState(0);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    const resize = () => {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    el.focus();
+    const pos = Math.min(cursor, el.value.length);
+    el.setSelectionRange(pos, pos);
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(el.parentElement ?? el);
+    window.addEventListener('resize', resize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', resize);
+    };
+  }, [active, lines[active], props.mode]);
+
+  const query = wikilinkQueryAt(lines[active] ?? '', cursor);
+  const suggestions = query ? suggestNotes(query.query, props.notes) : [];
+
+  const setLine = (index: number, value: string) => {
+    const next = [...lines];
+    next[index] = value;
+    props.onBody(next.join('\n'));
+  };
+
+  const applySuggestion = (title: string) => {
+    if (!query) return;
+    const inserted = insertWikilink(lines[active] ?? '', query.start, cursor, title);
+    setLine(active, inserted.text);
+    setCursor(inserted.cursor);
+    window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(inserted.cursor, inserted.cursor);
+    });
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>, index: number) => {
+    const value = lines[index] ?? '';
+    const start = e.currentTarget.selectionStart;
+    if (e.key === 'Tab' && !e.shiftKey && headingAtLine(props.body, index)) {
+      e.preventDefault();
+      props.onToggleFold(index);
+      return;
+    }
+    if (e.key === 'Tab' && e.shiftKey) {
+      e.preventDefault();
+      props.onCycleFold();
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault();
+      props.onToggleTodo(index);
+      return;
+    }
+    if (e.key === 'Enter' && query && suggestions[0]) {
+      e.preventDefault();
+      applySuggestion(suggestions[0].title);
+      return;
+    }
+    if (e.key === 'Escape' && query) {
+      e.preventDefault();
+      setCursor(query.start);
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const next = [...lines];
+      next[index] = value.slice(0, start);
+      next.splice(index + 1, 0, value.slice(start));
+      props.onBody(next.join('\n'));
+      setActive(index + 1);
+      setCursor(0);
+      return;
+    }
+    if (e.key === 'Backspace' && start === 0 && index > 0) {
+      e.preventDefault();
+      const prev = lines[index - 1];
+      const next = [...lines];
+      next[index - 1] = prev + value;
+      next.splice(index, 1);
+      props.onBody(next.join('\n'));
+      setActive(index - 1);
+      setCursor(prev.length);
+      return;
+    }
+    if (e.key === 'ArrowUp' && index > 0) {
+      e.preventDefault();
+      let target = index - 1;
+      while (target > 0 && hidden.has(target)) target -= 1;
+      setActive(target);
+      setCursor(Math.min(start, (lines[target] ?? '').length));
+    }
+    if (e.key === 'ArrowDown' && index < lines.length - 1) {
+      e.preventDefault();
+      let target = index + 1;
+      while (target < lines.length - 1 && hidden.has(target)) target += 1;
+      setActive(target);
+      setCursor(Math.min(start, (lines[target] ?? '').length));
+    }
+  };
+
+  return (
+    <div className="lines">
+      {lines.map((line, index) => {
+        if (hidden.has(index)) return null;
+        const heading = headings.has(index);
+        return (
+          <div key={index} className={`line ${heading ? 'heading' : ''}`}>
+            {heading ? (
+              <button className="fold-btn" onClick={() => props.onToggleFold(index)} aria-label="Plegar sección">
+                {props.folded.includes(index) || props.globalFold !== 'all' ? '▸' : '▾'}
+              </button>
+            ) : (
+              <span />
+            )}
+            {active === index ? (
+              <div className="line-edit">
+                <textarea
+                  ref={inputRef}
+                  className="line-input"
+                  data-line={index}
+                  rows={1}
+                  value={line}
+                  onChange={(e) => {
+                    setLine(index, e.target.value);
+                    setCursor(e.target.selectionStart);
+                    e.currentTarget.style.height = 'auto';
+                    e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
+                  }}
+                  onClick={(e) => setCursor(e.currentTarget.selectionStart)}
+                  onKeyUp={(e) => setCursor(e.currentTarget.selectionStart)}
+                  onKeyDown={(e) => onKeyDown(e, index)}
+                  onPaste={(e) => {
+                    const text = e.clipboardData.getData('text');
+                    if (!text.includes('\n')) return;
+                    e.preventDefault();
+                    const start = e.currentTarget.selectionStart;
+                    const end = e.currentTarget.selectionEnd;
+                    const merged = line.slice(0, start) + text + line.slice(end);
+                    const parts = merged.split('\n');
+                    const next = [...lines];
+                    next.splice(index, 1, ...parts);
+                    props.onBody(next.join('\n'));
+                    setActive(index + parts.length - 1);
+                  }}
+                />
+                {query && suggestions.length > 0 && (
+                  <div className="suggest suggest-pop">
+                    {suggestions.map((note) => (
+                      <button
+                        key={note.id}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => applySuggestion(note.title)}
+                      >
+                        {note.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button className="line-text" onClick={() => { setActive(index); setCursor(line.length); }}>
+                {line || ' '}
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Preview(props: {
+  html: string;
+  onToggleFold: (line: number) => void;
+  onToggleTodo: (line: number) => void;
+  onWiki: (target: string) => void;
+  onTag: (tag: string) => void;
+  onCycleFold: () => void;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const onClick = (e: MouseEvent) => {
+      const target = (e.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
+      if (!target) return;
+      const action = target.dataset.action;
+      if (action === 'toggle-fold') props.onToggleFold(Number(target.dataset.line));
+      if (action === 'toggle-todo') props.onToggleTodo(Number(target.dataset.line));
+      if (action === 'wikilink') {
+        e.preventDefault();
+        props.onWiki(target.dataset.target || '');
+      }
+      if (action === 'tag') {
+        e.preventDefault();
+        props.onTag(target.dataset.tag || '');
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Tab' && e.shiftKey) {
+        e.preventDefault();
+        props.onCycleFold();
+      }
+    };
+    el.addEventListener('click', onClick);
+    el.addEventListener('keydown', onKey);
+    return () => {
+      el.removeEventListener('click', onClick);
+      el.removeEventListener('keydown', onKey);
+    };
+  }, [props]);
+
+  return <div className="preview" tabIndex={0} ref={ref} dangerouslySetInnerHTML={{ __html: props.html }} />;
+}
+
+function Backlinks(props: { items: { fromId: string; fromTitle: string; snippet: string }[]; onOpen: (id: string) => void }) {
+  if (!props.items.length) return null;
+  return (
+    <section className="backlinks">
+      <h3>Enlaces entrantes</h3>
+      {props.items.map((item) => (
+        <button key={item.fromId} className="backlink" onClick={() => props.onOpen(item.fromId)}>
+          <strong>{item.fromTitle}</strong>
+          <span>{item.snippet}</span>
+        </button>
+      ))}
+    </section>
+  );
+}
+
+function TodosView(props: {
+  todos: ReturnType<typeof openTodos>;
+  onBack: () => void;
+  onOpen: (id: string, line: number) => void;
+  onToggle: (id: string, line: number) => void;
+}) {
+  return (
+    <>
+      <header className="topbar">
+        <div>
+          <button className="text-btn" onClick={props.onBack}>← Notas</button>
+          <h2>Pendientes</h2>
+        </div>
+      </header>
+      <div className="pane">
+        {props.todos.length === 0 && <p className="muted">No hay pendientes abiertos.</p>}
+        {props.todos.map((item) => (
+          <div key={`${item.noteId}-${item.line}`} className="todo-row">
+            <button className="check" onClick={() => props.onToggle(item.noteId, item.line)}>☐</button>
+            <button className="line-text" onClick={() => props.onOpen(item.noteId, item.line)}>
+              {displayText(item.text)} <span className="muted">· {item.noteTitle}</span>
+            </button>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function CaptureModal(props: {
+  onClose: () => void;
+  onCreate: (title: string) => void;
+  onInbox: (text: string) => void;
+}) {
+  const [text, setText] = useState('');
+  const [mode, setMode] = useState<'inbox' | 'note'>('inbox');
+  return (
+    <div className="overlay" onClick={props.onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h3>Captura rápida</h3>
+        <div className="mode-row">
+          <button className={`pill ${mode === 'inbox' ? 'active' : ''}`} onClick={() => setMode('inbox')}>Añadir a Inbox</button>
+          <button className={`pill ${mode === 'note' ? 'active' : ''}`} onClick={() => setMode('note')}>Nueva nota</button>
+        </div>
+        <textarea
+          className="field"
+          style={{ minHeight: '7rem', marginTop: '0.7rem' }}
+          autoFocus
+          placeholder={mode === 'inbox' ? 'Una idea, una tarea, un apunte…' : 'Título de la nota'}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && text.trim()) {
+              if (mode === 'inbox') props.onInbox(text);
+              else props.onCreate(text.trim());
+            }
+          }}
+        />
+        <p className="hint">Cmd/Ctrl+Enter para guardar.</p>
+        <div className="modal-actions">
+          <button className="text-btn" onClick={props.onClose}>Cancelar</button>
+          <button
+            className="primary"
+            onClick={() => {
+              if (!text.trim()) return;
+              if (mode === 'inbox') props.onInbox(text);
+              else props.onCreate(text.trim());
+            }}
+          >
+            Guardar
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SwitcherModal(props: { notes: Note[]; onClose: () => void; onPick: (note: Note) => void }) {
+  const [q, setQ] = useState('');
+  const hits = searchNotes(props.notes, q);
+  return (
+    <div className="overlay" onClick={props.onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h3>Ir a nota</h3>
+        <input className="search" autoFocus placeholder="Título, etiqueta, encabezado o texto" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="suggest">
+          {hits.slice(0, 12).map((hit) => (
+            <button key={hit.note.id} onClick={() => props.onPick(hit.note)}>
+              {hit.note.title} {hit.reason ? <span className="muted">· {hit.reason}</span> : null}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SettingsModal(props: {
+  github: GithubSettings;
+  onClose: () => void;
+  onSave: (settings: GithubSettings) => void;
+  onSync: () => void;
+  onExportAll: () => void;
+}) {
+  const [form, setForm] = useState(props.github);
+  return (
+    <div className="overlay" onClick={props.onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h3>Sincronizar con GitHub</h3>
+        <p className="settings-help">
+          Las notas viven primero en este navegador. Si quieres una copia privada, crea un repositorio
+          vacío en GitHub (por ejemplo <code>notas-privadas</code>), márcalo como privado y genera un
+          token fine-grained solo para ese repo, con permiso <strong>Contents: Read and write</strong>.
+          El token se guarda únicamente en este dispositivo y solo se envía a api.github.com.
+        </p>
+        <label className="hint">Repositorio (owner/repo)</label>
+        <input className="field" value={form.repo} onChange={(e) => setForm({ ...form, repo: e.target.value })} placeholder="gtgonza/notas-privadas" />
+        <label className="hint">Rama</label>
+        <input className="field" value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} placeholder="main" />
+        <label className="hint">Token personal</label>
+        <input className="field" type="password" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} placeholder="github_pat_…" />
+        <div className="modal-actions">
+          <button className="text-btn" onClick={props.onExportAll}>Exportar .zip</button>
+          <button className="text-btn" onClick={props.onClose}>Cerrar</button>
+          <button
+            className="primary"
+            onClick={() => {
+              props.onSave(form);
+              props.onSync();
+            }}
+          >
+            Guardar y sincronizar
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ConflictModal(props: {
+  conflicts: SyncConflict[];
+  onKeepLocal: (conflict: SyncConflict) => void;
+  onKeepRemote: (conflict: SyncConflict) => void;
+  onKeepBoth: (conflict: SyncConflict) => void;
+}) {
+  const conflict = props.conflicts[0];
+  return (
+    <div className="overlay">
+      <div className="modal">
+        <h3>Conflicto en {conflict.title}</h3>
+        <p className="settings-help">
+          Esta nota cambió aquí y también en GitHub. Elige qué versión conservar. No se pierde nada en silencio.
+        </p>
+        <div className="conflict">
+          <strong>Local</strong>
+          <pre>{conflict.localBody.slice(0, 400)}</pre>
+        </div>
+        <div className="conflict">
+          <strong>Remoto</strong>
+          <pre>{conflict.remoteDeleted ? 'La nota se eliminó en GitHub.' : conflict.remoteBody.slice(0, 400)}</pre>
+        </div>
+        <div className="modal-actions">
+          <button className="text-btn" onClick={() => props.onKeepBoth(conflict)}>Conservar ambas</button>
+          <button className="text-btn" onClick={() => props.onKeepRemote(conflict)}>Quedarme con GitHub</button>
+          <button className="primary" onClick={() => props.onKeepLocal(conflict)}>Quedarme con lo local</button>
+        </div>
+      </div>
+    </div>
+  );
+}

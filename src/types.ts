@@ -1,0 +1,88 @@
+export type TodoState = 'TODO' | 'DONE';
+
+export type ViewMode = 'edit' | 'preview' | 'split';
+
+export type GlobalFold = 'overview' | 'contents' | 'all';
+
+export type Theme = 'light' | 'dark';
+
+export interface Note {
+  id: string;
+  slug: string;
+  title: string;
+  body: string;
+  created: string;
+  updated: string;
+  deleted: boolean;
+  dirty: boolean;
+  githubSha: string | null;
+  lastSyncedBody: string | null;
+  lastSyncedTitle: string | null;
+  lastSyncedUpdated: string | null;
+}
+
+export interface Heading {
+  line: number;
+  level: number;
+  text: string;
+  todo: TodoState | null;
+  raw: string;
+}
+
+export interface WikiLink {
+  target: string;
+  alias: string | null;
+  heading: string | null;
+  raw: string;
+  index: number;
+}
+
+export interface TagMatch {
+  tag: string;
+  index: number;
+}
+
+export interface TodoItem {
+  noteId: string;
+  noteTitle: string;
+  line: number;
+  text: string;
+  kind: 'heading' | 'check';
+  done: boolean;
+}
+
+export interface Backlink {
+  fromId: string;
+  fromTitle: string;
+  snippet: string;
+}
+
+export interface SearchHit {
+  note: Note;
+  score: number;
+  reason: string;
+}
+
+export interface GithubSettings {
+  repo: string;
+  branch: string;
+  token: string;
+}
+
+export interface SyncConflict {
+  noteId: string;
+  slug: string;
+  title: string;
+  localBody: string;
+  remoteBody: string;
+  remoteSha: string | null;
+  remoteDeleted: boolean;
+}
+
+export type SyncStatus = 'idle' | 'syncing' | 'ok' | 'error' | 'conflict' | 'offline';
+
+export interface AppSettings {
+  theme: Theme;
+  viewMode: ViewMode;
+  lastNoteId: string | null;
+}

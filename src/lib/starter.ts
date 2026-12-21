@@ -1,0 +1,102 @@
+import type { Note } from '../types';
+
+function note(partial: Omit<Note, 'deleted' | 'dirty' | 'githubSha' | 'lastSyncedBody' | 'lastSyncedTitle' | 'lastSyncedUpdated'>): Note {
+  return {
+    ...partial,
+    deleted: false,
+    dirty: false,
+    githubSha: null,
+    lastSyncedBody: null,
+    lastSyncedTitle: null,
+    lastSyncedUpdated: null,
+  };
+}
+
+export function starterNotes(now = new Date().toISOString()): Note[] {
+  return [
+    note({
+      id: 'guia-rapida',
+      slug: 'guia-rapida',
+      title: 'Guía rápida',
+      created: now,
+      updated: now,
+      body: `# Guía rápida
+
+Bienvenido a **Notas**. Es un cuaderno local, calmado y pensado para el teclado.
+
+# Atajos
+
+- \`Cmd/Ctrl+K\` captura rápida
+- \`Cmd/Ctrl+P\` buscar o saltar a una nota
+- \`Cmd/Ctrl+Enter\` marca TODO / DONE o una casilla
+- \`Tab\` en un encabezado pliega o despliega su sección
+- \`Shift+Tab\` cicla Panorama → Contenido → Todo
+- \`Cmd/Ctrl+E\` alterna Editar / Vista
+
+# Plegado
+
+Los encabezados Markdown (\`#\`, \`##\`, \`###\`) se pliegan como en Org-mode. Pulsa el chevron o \`Tab\` sobre la línea del encabezado.
+
+# Enlaces y etiquetas
+
+Escribe \`[[\` para enlazar otra nota. Si no existe, se crea al abrir el enlace.
+
+Las #etiquetas filtran la lista. Prueba #guia o #ejemplo.
+
+# Empieza por aquí
+
+- [[Inbox]] para capturar sin fricción
+- [[Mínimos cuadrados]] para ver ecuaciones y un enlace de vuelta
+`,
+    }),
+    note({
+      id: 'inbox',
+      slug: 'inbox',
+      title: 'Inbox',
+      created: now,
+      updated: now,
+      body: `# Inbox
+
+Captura rápida. Lo que llegue aquí se puede ordenar después.
+
+## TODO Vaciar la bandeja cuando haya un rato #inbox
+
+- [ ] Revisar la [[Guía rápida]]
+- [ ] Abrir [[Mínimos cuadrados]] y plegar una sección
+
+## Capturas
+`,
+    }),
+    note({
+      id: 'minimos-cuadrados',
+      slug: 'minimos-cuadrados',
+      title: 'Mínimos cuadrados',
+      created: now,
+      updated: now,
+      body: `# Mínimos cuadrados
+
+Nota de ejemplo para econometría. Relacionada con [[Guía rápida]] y [[Inbox]]. #ejemplo #econometria
+
+## El estimador OLS
+
+En el modelo lineal $y = X\\beta + \\varepsilon$, el estimador de mínimos cuadrados ordinarios es
+
+$$
+\\hat{\\beta}_{OLS} = (X'X)^{-1} X'y
+$$
+
+si $X'X$ es invertible.
+
+## TODO Repasar supuestos de Gauss-Markov #estudio
+
+- [ ] Linealidad en parámetros
+- [ ] Exogeneidad estricta
+- [x] Muestra aleatoria
+
+## Intuición
+
+Minimizar la suma de residuos al cuadrado $\\sum_i (y_i - x_i'\\beta)^2$ equivale a proyectar $y$ sobre el espacio columna de $X$.
+`,
+    }),
+  ];
+}

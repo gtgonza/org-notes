@@ -1,1 +1,44 @@
-# org-notes
+# Org Notes
+
+Cuaderno minimalista de notas Zettelkasten con la intuición de Org-mode. Funciona en el navegador, también sin conexión, y se puede instalar en el iPhone con **Agregar a pantalla de inicio**.
+
+La app publicada vive en [https://gtgonza.github.io/org-notes/](https://gtgonza.github.io/org-notes/).
+
+## Uso local
+
+```bash
+npm install
+npm run dev
+```
+
+Las notas se guardan en este navegador. No hace falta configurar nada para empezar: hay una guía rápida, un Inbox y una nota de ejemplo con ecuaciones.
+
+## Publicar en GitHub Pages
+
+1. Sube este repositorio a GitHub.
+2. En **Settings → Pages → Source**, elige **GitHub Actions**.
+3. Cada push a `main` construye y publica la app en `https://gtgonza.github.io/org-notes/`.
+
+El flujo está en `.github/workflows/deploy.yml`.
+
+## Sincronizar con un repositorio privado
+
+La app pública no guarda tus notas. Para copiarlas a GitHub:
+
+1. Crea un repositorio **privado** distinto, por ejemplo `notas-privadas`.
+2. Crea un token fine-grained limitado a ese repositorio, con permiso **Contents: Read and write**.
+3. En la app, abre **Ajustes**, indica `owner/repo`, la rama (`main`) y el token.
+4. Pulsa **Guardar y sincronizar**.
+
+El token se queda en `localStorage` de este dispositivo y solo se envía a `api.github.com`. Si hay cambios locales y remotos a la vez, la app pide qué versión conservar.
+
+También puedes exportar una nota en `.md` o todas en un `.zip`.
+
+## Atajos
+
+- `Cmd/Ctrl+K` captura rápida
+- `Cmd/Ctrl+P` buscar o saltar a una nota
+- `Cmd/Ctrl+Enter` TODO / DONE
+- `Tab` pliega un encabezado
+- `Shift+Tab` cicla Panorama → Contenido → Todo
+- `Cmd/Ctrl+E` Editar / Vista
