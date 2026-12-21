@@ -96,6 +96,7 @@ import { Sidebar } from './components/Sidebar';
 import { PendientesView, type PendientesMode } from './components/Pendientes';
 import { UndoToast } from './components/Toast';
 import { DocumentEditor } from './components/DocumentEditor';
+import { SpellcheckPanel } from './components/SpellcheckPanel';
 import { IconChevron, IconMenu, IconMore } from './components/Icons';
 
 type Route = { kind: 'home' } | { kind: 'note'; slug: string } | { kind: 'todos'; mode: PendientesMode };
@@ -909,7 +910,14 @@ function NoteView(props: {
     [note.body, props.notes, props.folded, props.globalFold],
   );
   const [menuOpen, setMenuOpen] = useState(false);
+  const [spellcheckOpen, setSpellcheckOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const closeSpellcheck = useCallback(() => setSpellcheckOpen(false), []);
+
+  useEffect(() => {
+    setMenuOpen(false);
+    setSpellcheckOpen(false);
+  }, [note.id]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -938,11 +946,21 @@ function NoteView(props: {
             <button className="icon-btn quiet mobile-only" onClick={props.onMenu} aria-label="Abrir barra lateral" title="Barra lateral">
               <IconMenu size={20} />
             </button>
-            <h2>{note.title}</h2>
+            <h2 title={note.title}>{note.title}</h2>
           </div>
-          <label className="section-chip" style={{ ['--section' as string]: sectionColor(note.folder, props.sectionColors) }}>
+          <label
+            className="section-chip note-section-chip"
+            title={note.folder ? note.folder.replaceAll('/', ' / ') : 'Sin sección'}
+            style={{ ['--section' as string]: sectionColor(note.folder, props.sectionColors) }}
+          >
             <span className="section-dot" />
-            <select value={note.folder} onChange={(e) => props.onFolder(e.target.value)} aria-label="Sección de la nota">
+            <span className="section-path">{note.folder ? note.folder.replaceAll('/', ' / ') : 'Sin sección'}</span>
+            <select
+              value={note.folder}
+              onChange={(e) => props.onFolder(e.target.value)}
+              aria-label="Sección de la nota"
+              title={note.folder ? note.folder.replaceAll('/', ' / ') : 'Sin sección'}
+            >
               <option value="">Sin sección</option>
               {props.folders.map((folder) => (
                 <option key={folder} value={folder}>{folder.replaceAll('/', ' / ')}</option>
@@ -973,6 +991,7 @@ function NoteView(props: {
                 <button className="mobile-only" onClick={() => { setMenuOpen(false); props.onCycleFold(); }}>
                   {globalFoldLabel(props.globalFold)}
                 </button>
+                <button onClick={() => { setMenuOpen(false); setSpellcheckOpen(true); }}>Ortografía</button>
                 <button onClick={() => { setMenuOpen(false); props.onExport(); }}>Exportar</button>
                 <button className="mobile-only" onClick={() => { setMenuOpen(false); props.onTheme(props.theme === 'light' ? 'dark' : 'light'); }}>
                   {props.theme === 'light' ? 'Oscuro' : 'Claro'}
@@ -980,6 +999,13 @@ function NoteView(props: {
                 <button className="danger-item" onClick={() => { setMenuOpen(false); props.onDelete(); }}>Eliminar</button>
               </div>
             )}
+            <SpellcheckPanel
+              key={note.id}
+              body={note.body}
+              onBody={props.onBody}
+              open={spellcheckOpen}
+              onClose={closeSpellcheck}
+            />
           </div>
         </div>
       </header>
@@ -1060,7 +1086,7 @@ function Preview(props: {
     };
   }, [props]);
 
-  return <div className="preview" tabIndex={0} ref={ref} dangerouslySetInnerHTML={{ __html: props.html }} />;
+  return <div className="preview" lang="es" tabIndex={0} ref={ref} dangerouslySetInnerHTML={{ __html: props.html }} />;
 }
 
 function Backlinks(props: { items: { fromId: string; fromTitle: string; snippet: string }[]; onOpen: (id: string) => void }) {

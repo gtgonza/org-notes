@@ -260,7 +260,8 @@ export function DocumentEditor(props: {
         className="doc-editor"
         data-editor="document"
         aria-label="Editor de la nota"
-        spellCheck
+        lang="es"
+        spellCheck={true}
         value={props.body}
         onChange={(e) => {
           props.onBody(e.target.value);
