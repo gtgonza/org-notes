@@ -11,6 +11,7 @@ import type {
   ViewMode,
 } from './types';
 import {
+  deleteNoteRecord,
   getMeta,
   loadAppSettings,
   loadFolders,
@@ -25,7 +26,27 @@ import {
 } from './lib/db';
 import { starterFolders, starterNotes } from './lib/starter';
 import { appendInboxEntry, createNote, findInbox, findNoteByRoute, liveNotes, touchNote } from './lib/notes';
-import { collectAllTags, noteHasTag } from './lib/tags';
+import {
+  discardDraftNotes,
+  draftsToDiscard,
+  forgetDraft,
+  isUntouchedBlankDraft,
+  loadDraftState,
+  markDraftTouched,
+  registerDraft,
+  saveDraftState,
+} from './lib/drafts';
+import { duplicateNote, softDeleteNote } from './lib/noteActions';
+import {
+  dropFolderKeys,
+  dropFolderList,
+  expandFolderPath,
+  remapFolderList,
+  remapFolderRecord,
+  toggleCollapsedPath,
+  togglePinnedId,
+} from './lib/sidebarPrefs';
+import { noteHasTag } from './lib/tags';
 import { searchNotes } from './lib/search';
 import { computeBacklinks } from './lib/backlinks';
 import { displayText, headingAtLine, parseHeadings } from './lib/markdown';
@@ -44,7 +65,9 @@ import {
   folderIsEmpty,
   moveNoteToFolder,
   renameFolder,
+  renamedFolderPath,
 } from './lib/folders';
+import { replaceFolderPrefix } from './lib/paths';
 import { folderName, liveFolderPaths } from './lib/folderUi';
 import { Sidebar } from './components/Sidebar';
 import { IconMenu } from './components/Icons';
@@ -89,11 +112,15 @@ export default function App() {
   const [syncMessage, setSyncMessage] = useState('');
   const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
   const saveTimer = useRef<number | null>(null);
+  const notesRef = useRef<Note[]>([]);
+  const currentIdRef = useRef<string | null>(null);
+  notesRef.current = notes;
 
   const current = useMemo(() => {
     if (route.kind !== 'note') return null;
     return findNoteByRoute(notes, route.slug) ?? null;
   }, [notes, route]);
+  currentIdRef.current = current?.id ?? null;
 
   const visibleNotes = useMemo(() => {
     const hits = searchNotes(notes, query);
@@ -105,7 +132,6 @@ export default function App() {
     [notes, tag],
   );
 
-  const tags = useMemo(() => collectAllTags(notes), [notes]);
   const backlinks = useMemo(() => computeBacklinks(notes), [notes]);
   const todos = useMemo(() => openTodos(notes), [notes]);
 
@@ -141,6 +167,18 @@ export default function App() {
       storedFolders = ensureFoldersFromNotes(storedFolders, stored);
       await saveFolders(storedFolders);
       const savedFolds = (await getMeta<Record<string, number[]>>('folds')) ?? {};
+      const draftState = loadDraftState();
+      const leftover = draftsToDiscard(stored, draftState);
+      if (leftover.length) {
+        let nextDrafts = draftState;
+        for (const note of leftover) {
+          nextDrafts = forgetDraft(nextDrafts, note.id);
+          if (!note.githubSha) await deleteNoteRecord(note.id);
+        }
+        saveDraftState(nextDrafts);
+        stored = discardDraftNotes(stored, leftover);
+        await saveNotes(stored);
+      }
       setNotes(stored);
       setFolders(storedFolders);
       setFolds(savedFolds);
@@ -156,7 +194,11 @@ export default function App() {
   }, [settings.lastNoteId]);
 
   const persist = useCallback((next: Note) => {
-    setNotes((prev) => prev.map((n) => (n.id === next.id ? next : n)));
+    setNotes((prev) => {
+      const updated = prev.map((n) => (n.id === next.id ? next : n));
+      notesRef.current = updated;
+      return updated;
+    });
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
       void saveNote(next);
@@ -165,8 +207,38 @@ export default function App() {
 
   const persistNow = useCallback(async (nextNotes: Note[]) => {
     setNotes(nextNotes);
+    notesRef.current = nextNotes;
     await saveNotes(nextNotes);
   }, []);
+
+  const discardEmptyDrafts = useCallback(async (keepId?: string | null) => {
+    const state = loadDraftState();
+    const discarded = draftsToDiscard(notesRef.current, state, keepId);
+    if (!discarded.length) return notesRef.current;
+    let nextState = state;
+    for (const note of discarded) {
+      nextState = forgetDraft(nextState, note.id);
+      if (!note.githubSha) await deleteNoteRecord(note.id);
+    }
+    saveDraftState(nextState);
+    const next = discardDraftNotes(notesRef.current, discarded);
+    const discardedIds = new Set(discarded.map((note) => note.id));
+    setSettings((s) => ({
+      ...s,
+      lastNoteId: s.lastNoteId && discardedIds.has(s.lastNoteId) ? keepId ?? null : s.lastNoteId,
+      pinnedNotes: s.pinnedNotes.filter((id) => !discardedIds.has(id)),
+    }));
+    await persistNow(next);
+    return next;
+  }, [persistNow]);
+
+  useEffect(() => {
+    const onLeave = () => {
+      void discardEmptyDrafts();
+    };
+    window.addEventListener('pagehide', onLeave);
+    return () => window.removeEventListener('pagehide', onLeave);
+  }, [discardEmptyDrafts]);
 
   const persistFolders = useCallback(async (nextFolders: Folder[]) => {
     setFolders(nextFolders);
@@ -174,10 +246,11 @@ export default function App() {
   }, []);
 
   const openNote = useCallback((note: Note) => {
+    void discardEmptyDrafts(note.id);
     setSettings((s) => ({ ...s, lastNoteId: note.id, selectedFolder: note.folder }));
     setDrawerOpen(false);
     go({ kind: 'note', slug: note.id });
-  }, []);
+  }, [discardEmptyDrafts]);
 
   const openOrCreate = useCallback(
     async (target: string) => {
@@ -197,18 +270,25 @@ export default function App() {
 
   const updateBody = useCallback(
     (note: Note, body: string) => {
-      persist(touchNote(note, { body, title: titleFromBody(body, note.title) }));
+      const next = touchNote(note, { body, title: titleFromBody(body, note.title) });
+      const drafts = loadDraftState();
+      if (drafts.ids.includes(note.id) && (body !== note.body || !isUntouchedBlankDraft(next))) {
+        saveDraftState(markDraftTouched(drafts, note.id));
+      }
+      persist(next);
     },
     [persist],
   );
 
   const createBlank = useCallback(async (folder = '') => {
-    const created = createNote('Nueva nota', notes, undefined, folder);
+    const remaining = await discardEmptyDrafts();
+    const created = createNote('Nueva nota', remaining, undefined, folder);
     if (folder) await persistFolders(ensureFolderPath(folders, folder));
-    await persistNow([...notes, created]);
+    await persistNow([...remaining, created]);
+    saveDraftState(registerDraft(loadDraftState(), created.id));
     setSettings((s) => ({ ...s, viewMode: 'edit', selectedFolder: folder }));
     openNote(created);
-  }, [folders, notes, openNote, persistFolders, persistNow]);
+  }, [discardEmptyDrafts, folders, openNote, persistFolders, persistNow]);
 
   const moveNote = useCallback(async (note: Note, folder: string) => {
     const moved = moveNoteToFolder(note, folder, notes);
@@ -314,7 +394,6 @@ export default function App() {
         currentId={current?.id ?? null}
         query={query}
         tag={tag}
-        tags={tags}
         todoCount={todos.length}
         theme={settings.theme}
         collapsed={sidebarCollapsed}
@@ -323,9 +402,20 @@ export default function App() {
         syncStatus={syncStatus}
         syncMessage={syncMessage}
         onQuery={setQuery}
-        onTag={setTag}
         onOpenNote={openNote}
-        onSelectFolder={(folder) => setSettings((s) => ({ ...s, selectedFolder: folder }))}
+        sectionColors={settings.sectionColors}
+        pinnedNotes={settings.pinnedNotes}
+        pinnedFolders={settings.pinnedFolders}
+        pinnedCollapsed={settings.pinnedCollapsed}
+        drawerOpen={drawerOpen}
+        onSelectFolder={(folder) => {
+          void discardEmptyDrafts();
+          setSettings((s) => ({
+            ...s,
+            selectedFolder: folder,
+            collapsedFolders: expandFolderPath(s.collapsedFolders, folder),
+          }));
+        }}
         onCreateNote={(folder) => void createBlank(folder ?? settings.selectedFolder)}
         onCreateFolder={(parent) => setFolderDialog({ mode: 'create', parent })}
         onRenameFolder={(path) => setFolderDialog({ mode: 'rename', path })}
@@ -338,16 +428,51 @@ export default function App() {
           const next = deleteFolder(folders, notes, path, 'root');
           void persistFolders(next.folders);
           void persistNow(next.notes);
+          setSettings((s) => ({
+            ...s,
+            sectionColors: dropFolderKeys(s.sectionColors, path),
+            pinnedFolders: dropFolderList(s.pinnedFolders, path),
+            collapsedFolders: dropFolderList(s.collapsedFolders, path),
+            selectedFolder: s.selectedFolder === path || s.selectedFolder.startsWith(`${path}/`) ? '' : s.selectedFolder,
+          }));
         }}
         onMoveNote={(note, folder) => void moveNote(note, folder)}
+        onDuplicateNote={(note) => {
+          void (async () => {
+            const remaining = await discardEmptyDrafts(note.id);
+            const copy = duplicateNote(note, remaining);
+            await persistNow([...remaining, copy]);
+            openNote(copy);
+          })();
+        }}
+        onExportNote={(note) => exportNoteMarkdown(note)}
+        onDeleteNote={(note) => {
+          void (async () => {
+            const next = notesRef.current.map((item) => (item.id === note.id ? softDeleteNote(item) : item));
+            saveDraftState(forgetDraft(loadDraftState(), note.id));
+            await persistNow(next);
+            setSettings((s) => ({ ...s, pinnedNotes: s.pinnedNotes.filter((id) => id !== note.id) }));
+            if (currentIdRef.current === note.id) go({ kind: 'home' });
+          })();
+        }}
+        onTogglePinNote={(note) => setSettings((s) => ({ ...s, pinnedNotes: togglePinnedId(s.pinnedNotes, note.id) }))}
+        onTogglePinFolder={(path) => setSettings((s) => ({ ...s, pinnedFolders: togglePinnedId(s.pinnedFolders, path) }))}
+        onSetSectionColor={(path, color) => {
+          setSettings((s) => {
+            const next = { ...s.sectionColors };
+            if (!color) delete next[path];
+            else next[path] = color;
+            return { ...s, sectionColors: next };
+          });
+        }}
         onToggleFolder={(path) => {
           setSettings((s) => ({
             ...s,
-            collapsedFolders: s.collapsedFolders.includes(path)
-              ? s.collapsedFolders.filter((item) => item !== path)
-              : [...s.collapsedFolders, path],
+            collapsedFolders: toggleCollapsedPath(s.collapsedFolders, path),
           }));
         }}
+        onTogglePinnedCollapsed={() => setSettings((s) => ({ ...s, pinnedCollapsed: !s.pinnedCollapsed }))}
+        onCloseDrawer={() => setDrawerOpen(false)}
         onToggleCollapsed={() => {
           if (window.innerWidth <= 860) setDrawerOpen((open) => !open);
           else setSettings((s) => ({ ...s, sidebarCollapsed: !s.sidebarCollapsed }));
@@ -355,6 +480,7 @@ export default function App() {
         onCapture={() => setCaptureOpen(true)}
         onSearch={() => setSwitcherOpen(true)}
         onTodos={() => {
+          void discardEmptyDrafts();
           setDrawerOpen(false);
           go({ kind: 'todos' });
         }}
@@ -395,7 +521,10 @@ export default function App() {
             onTheme={(theme) => setSettings((s) => ({ ...s, theme }))}
             folders={liveFolderPaths(folders)}
             onFolder={(folder) => void moveNote(current, folder)}
-            onBack={() => go({ kind: 'home' })}
+            onBack={() => {
+              void discardEmptyDrafts();
+              go({ kind: 'home' });
+            }}
             onMenu={() => setDrawerOpen(true)}
             onBody={(body) => updateBody(current, body)}
             onToggleFold={(line) => {
@@ -409,7 +538,8 @@ export default function App() {
             onCycleTodo={(line) => updateBody(current, cycleHeadingTodo(current.body, line))}
             onWiki={(target) => void openOrCreate(target)}
             onTag={(value) => {
-              setTag(value);
+              setTag(null);
+              setQuery(`#${value}`);
               go({ kind: 'home' });
             }}
             onOpenBacklink={(id) => {
@@ -419,8 +549,10 @@ export default function App() {
             onExport={() => exportNoteMarkdown(current)}
             onDelete={async () => {
               if (!confirm(`¿Eliminar “${current.title}”?`)) return;
-              const next = notes.map((n) => (n.id === current.id ? { ...n, deleted: true, dirty: true, updated: new Date().toISOString() } : n));
+              const next = notes.map((n) => (n.id === current.id ? softDeleteNote(n) : n));
+              saveDraftState(forgetDraft(loadDraftState(), current.id));
               await persistNow(next);
+              setSettings((s) => ({ ...s, pinnedNotes: s.pinnedNotes.filter((id) => id !== current.id) }));
               go({ kind: 'home' });
             }}
           />
@@ -437,8 +569,9 @@ export default function App() {
         <CaptureModal
           onClose={() => setCaptureOpen(false)}
           onCreate={async (title) => {
-            const created = createNote(title || 'Nueva nota', notes, undefined, current?.folder ?? '');
-            await persistNow([...notes, created]);
+            const remaining = await discardEmptyDrafts();
+            const created = createNote(title || 'Nueva nota', remaining, undefined, current?.folder ?? '');
+            await persistNow([...remaining, created]);
             setCaptureOpen(false);
             setSettings((s) => ({ ...s, viewMode: 'edit' }));
             openNote(created);
@@ -495,9 +628,20 @@ export default function App() {
               await persistFolders([...folders, created]);
               setSettings((s) => ({ ...s, selectedFolder: created.path }));
             } else if (folderDialog.path) {
-              const next = renameFolder(folders, notes, folderDialog.path, name);
+              const from = folderDialog.path;
+              const next = renameFolder(folders, notes, from, name);
+              const dest = renamedFolderPath(folders, next.folders, from);
               await persistFolders(next.folders);
               await persistNow(next.notes);
+              setSettings((s) => ({
+                ...s,
+                sectionColors: remapFolderRecord(s.sectionColors, from, dest),
+                pinnedFolders: remapFolderList(s.pinnedFolders, from, dest),
+                collapsedFolders: remapFolderList(s.collapsedFolders, from, dest),
+                selectedFolder: s.selectedFolder === from || s.selectedFolder.startsWith(`${from}/`)
+                  ? replaceFolderPrefix(s.selectedFolder, from, dest)
+                  : s.selectedFolder,
+              }));
             }
             setFolderDialog(null);
           }}
@@ -978,7 +1122,7 @@ function SwitcherModal(props: { notes: Note[]; onClose: () => void; onPick: (not
     <div className="overlay" onClick={props.onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h3>Buscar</h3>
-        <input className="search" autoFocus placeholder="Título, carpeta, etiqueta, encabezado o texto" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="search" autoFocus placeholder="Notas, encabezados, etiquetas, secciones" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="suggest">
           {hits.length === 0 && <p className="muted">Sin resultados</p>}
           {hits.slice(0, 16).map((hit) => (

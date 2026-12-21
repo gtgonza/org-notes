@@ -101,4 +101,8 @@ export interface AppSettings {
   sidebarCollapsed: boolean;
   collapsedFolders: string[];
   selectedFolder: string;
+  sectionColors: Record<string, string>;
+  pinnedNotes: string[];
+  pinnedFolders: string[];
+  pinnedCollapsed: boolean;
 }

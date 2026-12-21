@@ -12,7 +12,7 @@ export function foldSearch(value: string): string {
 
 export function searchNotes(notes: Note[], query: string): SearchHit[] {
   const live = notes.filter((n) => !n.deleted);
-  const q = foldSearch(query.trim());
+  const q = foldSearch(query.trim().replace(/^#/, ''));
   if (!q) {
     return live
       .slice()

@@ -112,6 +112,13 @@ export function moveNoteToFolder(note: Note, folder: string, notes: Note[]): Not
   };
 }
 
+export function renamedFolderPath(before: Folder[], after: Folder[], from: string): string {
+  const original = before.find((folder) => folder.path === from);
+  if (!original) return from;
+  const updated = after.find((folder) => folder.created === original.created && !folder.deleted);
+  return updated?.path ?? from;
+}
+
 export function renameFolder(
   folders: Folder[],
   notes: Note[],

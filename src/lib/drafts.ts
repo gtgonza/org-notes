@@ -1,0 +1,82 @@
+import type { Note } from '../types';
+
+export const DRAFT_TITLE = 'Nueva nota';
+export const DRAFTS_KEY = 'org-notes-drafts';
+
+export interface DraftState {
+  ids: string[];
+  touched: string[];
+}
+
+export function blankDraftBody(title = DRAFT_TITLE): string {
+  return `# ${title}\n\n`;
+}
+
+export function isUntouchedBlankDraft(note: Pick<Note, 'title' | 'body'>, createdTitle = DRAFT_TITLE): boolean {
+  const title = note.title.trim();
+  const untitled = !title || title === createdTitle || title === 'Sin título';
+  const compact = note.body.replace(/\s+/g, ' ').trim();
+  const emptyBody = !compact || compact === createdTitle || compact === `# ${createdTitle}`;
+  return untitled && emptyBody;
+}
+
+export function emptyDraftState(): DraftState {
+  return { ids: [], touched: [] };
+}
+
+export function loadDraftState(): DraftState {
+  try {
+    const raw = localStorage.getItem(DRAFTS_KEY);
+    if (!raw) return emptyDraftState();
+    const parsed = JSON.parse(raw) as Partial<DraftState>;
+    return {
+      ids: Array.isArray(parsed.ids) ? parsed.ids.filter((id) => typeof id === 'string') : [],
+      touched: Array.isArray(parsed.touched) ? parsed.touched.filter((id) => typeof id === 'string') : [],
+    };
+  } catch {
+    return emptyDraftState();
+  }
+}
+
+export function saveDraftState(state: DraftState): void {
+  localStorage.setItem(DRAFTS_KEY, JSON.stringify(state));
+}
+
+export function registerDraft(state: DraftState, id: string): DraftState {
+  if (state.ids.includes(id)) return state;
+  return { ids: [...state.ids, id], touched: state.touched.filter((item) => item !== id) };
+}
+
+export function markDraftTouched(state: DraftState, id: string): DraftState {
+  if (!state.ids.includes(id) || state.touched.includes(id)) return state;
+  return { ...state, touched: [...state.touched, id] };
+}
+
+export function forgetDraft(state: DraftState, id: string): DraftState {
+  return {
+    ids: state.ids.filter((item) => item !== id),
+    touched: state.touched.filter((item) => item !== id),
+  };
+}
+
+export function shouldDiscardDraft(note: Note, state: DraftState): boolean {
+  if (note.deleted) return false;
+  if (!state.ids.includes(note.id)) return false;
+  if (state.touched.includes(note.id)) return false;
+  return isUntouchedBlankDraft(note);
+}
+
+export function draftsToDiscard(notes: Note[], state: DraftState, keepId?: string | null): Note[] {
+  return notes.filter((note) => note.id !== keepId && shouldDiscardDraft(note, state));
+}
+
+export function discardDraftNotes(notes: Note[], discarded: Note[]): Note[] {
+  const ids = new Set(discarded.map((note) => note.id));
+  return notes.flatMap((note) => {
+    if (!ids.has(note.id)) return [note];
+    if (note.githubSha) {
+      return [{ ...note, deleted: true, dirty: true, updated: new Date().toISOString() }];
+    }
+    return [];
+  });
+}

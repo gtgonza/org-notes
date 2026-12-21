@@ -57,11 +57,11 @@ Los encabezados Markdown (\`#\`, \`##\`, \`###\`) se pliegan como en Org-mode. P
 
 Escribe \`[[\` para enlazar otra nota. Si no existe, se crea al abrir el enlace.
 
-Las #etiquetas filtran la lista. Prueba #guia o #ejemplo.
+Las #etiquetas se encuentran desde Buscar. Prueba #guia o #ejemplo.
 
 # Secciones
 
-Agrupa notas en secciones como Estudio o Trabajo. Elige una sección para ver sus páginas. Las notas sueltas quedan en Sin sección.
+Agrupa notas en secciones como Estudio o Trabajo. Elige una sección para ver sus páginas. Las notas sueltas quedan en Sin sección. Puedes plegar secciones, destacarlas y darles un color.
 
 # Empieza por aquí
 
