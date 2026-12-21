@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyDueDateAtCursor,
   applyWikilinkAtCursor,
+  backspaceListInDocument,
   continueListInDocument,
   indentListsInDocument,
   lineAtOffset,
@@ -55,6 +56,22 @@ describe('list continuation in a document', () => {
     const next = continueListInDocument(body, cursor, cursor);
     expect(next?.body).toBe('- leche\n\nfin');
     expect(next?.start).toBe('- leche\n'.length);
+  });
+
+  it('outdents an empty indented item on Enter instead of leaving the list', () => {
+    const body = '- padre\n    - \nfin';
+    const cursor = body.indexOf('    - ') + 6;
+    const next = continueListInDocument(body, cursor, cursor);
+    expect(next?.body).toBe('- padre\n  - \nfin');
+    expect(next?.start).toBe('- padre\n  - '.length);
+  });
+
+  it('outdents with Backspace at the start of list content', () => {
+    const body = '    - texto';
+    const next = backspaceListInDocument(body, 6, 6);
+    expect(next?.body).toBe('  - texto');
+    expect(next?.start).toBe(4);
+    expect(backspaceListInDocument('- texto', 2, 2)?.body).toBe('texto');
   });
 
   it('leaves native Enter alone when the caret is not on a list line', () => {

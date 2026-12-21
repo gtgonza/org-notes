@@ -58,7 +58,8 @@ También puedes exportar una nota en `.md` o todas en un `.zip`. El `.zip` conse
 - En Editar, el texto de la nota es un único documento continuo: se puede hacer clic en cualquier carácter y seleccionar varias líneas
 - `Tab` pliega un encabezado; en una lista, indenta el ítem
 - `Shift+Tab` cicla Panorama → Contenido → Todo; en una lista, quita indentación
-- `Enter` continúa viñetas, casillas y listas numeradas; en un ítem vacío, sale de la lista
+- `Enter` continúa viñetas, casillas y listas numeradas; en un ítem vacío indentado, sale un nivel; en un ítem vacío de primer nivel, sale de la lista
+- `Backspace` al inicio del texto de un ítem indentado quita un nivel; en el primer nivel, quita el marcador
 - `Cmd/Ctrl+E` Editar / Vista
 - El plegado de encabezados se ve en Vista; en Editar el texto permanece completo y seleccionable
 

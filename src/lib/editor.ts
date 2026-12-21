@@ -1,5 +1,5 @@
 import { dateQueryAt, insertDueDateAt } from './dates';
-import { continueListOnEnter, indentListLine, isListLine } from './lists';
+import { backspaceListItem, continueListOnEnter, indentListLine, isListLine } from './lists';
 import { toggleTodoOnLine } from './todos';
 import { insertWikilink, wikilinkQueryAt } from './wikilinks';
 
@@ -87,7 +87,7 @@ export function continueListInDocument(
   const loc = lineAtOffset(body, selectionStart);
   const continued = continueListOnEnter(loc.line, selectionStart - loc.start);
   if (!continued) return null;
-  if (continued.exitList) {
+  if (continued.exitList || continued.replaceOnly) {
     const next = `${body.slice(0, loc.start)}${continued.current}${body.slice(loc.end)}`;
     const cursor = loc.start + continued.cursor;
     return { body: next, start: cursor, end: cursor };
@@ -95,6 +95,20 @@ export function continueListInDocument(
   const replacement = `${continued.current}\n${continued.next}`;
   const next = `${body.slice(0, loc.start)}${replacement}${body.slice(loc.end)}`;
   const cursor = loc.start + continued.current.length + 1 + continued.cursor;
+  return { body: next, start: cursor, end: cursor };
+}
+
+export function backspaceListInDocument(
+  body: string,
+  selectionStart: number,
+  selectionEnd: number,
+): EditorEdit | null {
+  if (selectionStart !== selectionEnd) return null;
+  const loc = lineAtOffset(body, selectionStart);
+  const edited = backspaceListItem(loc.line, selectionStart - loc.start);
+  if (!edited) return null;
+  const next = `${body.slice(0, loc.start)}${edited.line}${body.slice(loc.end)}`;
+  const cursor = loc.start + edited.cursor;
   return { body: next, start: cursor, end: cursor };
 }
 
