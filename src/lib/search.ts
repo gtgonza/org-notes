@@ -1,5 +1,6 @@
 import type { Note, SearchHit } from '../types';
 import { parseHeadings } from './markdown';
+import { normalizeFolder, notePath } from './paths';
 import { uniqueTags } from './tags';
 
 export function foldSearch(value: string): string {
@@ -25,6 +26,8 @@ export function searchNotes(notes: Note[], query: string): SearchHit[] {
     const tags = uniqueTags(`${note.title}\n${note.body}`).map(foldSearch);
     const headings = parseHeadings(note.body).map((h) => foldSearch(h.text));
     const body = foldSearch(note.body);
+    const folder = foldSearch(normalizeFolder(note.folder));
+    const path = foldSearch(notePath(note));
     let score = 0;
     let reason = '';
 
@@ -46,6 +49,13 @@ export function searchNotes(notes: Note[], query: string): SearchHit[] {
     if (headings.some((h) => h.includes(q))) {
       score += 30;
       reason = reason || 'Encabezado';
+    }
+    if (folder && (folder === q || folder.includes(q) || folder.split('/').some((part) => part.includes(q)))) {
+      score += 25;
+      reason = reason || 'Carpeta';
+    } else if (path.includes(q)) {
+      score += 20;
+      reason = reason || 'Carpeta';
     }
     if (body.includes(q)) {
       score += 10;

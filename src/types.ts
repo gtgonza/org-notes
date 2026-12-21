@@ -11,6 +11,7 @@ export interface Note {
   slug: string;
   title: string;
   body: string;
+  folder: string;
   created: string;
   updated: string;
   deleted: boolean;
@@ -19,6 +20,16 @@ export interface Note {
   lastSyncedBody: string | null;
   lastSyncedTitle: string | null;
   lastSyncedUpdated: string | null;
+  lastSyncedPath: string | null;
+}
+
+export interface Folder {
+  path: string;
+  created: string;
+  updated: string;
+  deleted: boolean;
+  dirty: boolean;
+  githubSha: string | null;
 }
 
 export interface Heading {
@@ -77,6 +88,8 @@ export interface SyncConflict {
   remoteBody: string;
   remoteSha: string | null;
   remoteDeleted: boolean;
+  remotePath: string | null;
+  remoteFolder: string | null;
 }
 
 export type SyncStatus = 'idle' | 'syncing' | 'ok' | 'error' | 'conflict' | 'offline';
@@ -85,4 +98,7 @@ export interface AppSettings {
   theme: Theme;
   viewMode: ViewMode;
   lastNoteId: string | null;
+  sidebarCollapsed: boolean;
+  collapsedFolders: string[];
+  selectedFolder: string;
 }

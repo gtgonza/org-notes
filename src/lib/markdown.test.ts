@@ -18,12 +18,14 @@ function note(partial: Partial<Note> & Pick<Note, 'id' | 'title' | 'body'>): Not
     slug: partial.slug ?? partial.id,
     created: '2026-01-01T00:00:00.000Z',
     updated: '2026-01-01T00:00:00.000Z',
+    folder: '',
     deleted: false,
     dirty: false,
     githubSha: null,
     lastSyncedBody: partial.body,
     lastSyncedTitle: partial.title,
     lastSyncedUpdated: '2026-01-01T00:00:00.000Z',
+    lastSyncedPath: `${partial.slug ?? partial.id}.md`,
     ...partial,
   };
 }
@@ -171,6 +173,7 @@ describe('sync planning', () => {
     const remote = [
       {
         slug: 'remota',
+        folder: '',
         path: 'remota.md',
         sha: 'abc',
         title: 'Remota',
@@ -199,6 +202,7 @@ describe('sync planning', () => {
     const remote = [
       {
         slug: 'inbox',
+        folder: '',
         path: 'inbox.md',
         sha: 'new',
         title: 'Inbox',
@@ -227,6 +231,7 @@ describe('sync planning', () => {
     const remote = [
       {
         slug: 'inbox',
+        folder: '',
         path: 'inbox.md',
         sha: 'same',
         title: 'Inbox',

@@ -1,21 +1,37 @@
 import type { Note } from '../types';
 import { titleFromBody } from './frontmatter';
+import { normalizeFolder, notePath } from './paths';
 import { uniqueSlug } from './slug';
 
 export function nowIso(): string {
   return new Date().toISOString();
 }
 
-export function createNote(title: string, existing: Note[], body?: string): Note {
-  const taken = existing.filter((n) => !n.deleted).map((n) => n.slug);
+export function normalizeNote(note: Note): Note {
+  const folder = normalizeFolder(note.folder);
+  return {
+    ...note,
+    folder,
+    lastSyncedPath: note.lastSyncedPath ?? (note.githubSha ? `${note.slug}.md` : null),
+  };
+}
+
+export function createNote(title: string, existing: Note[], body?: string, folder = ''): Note {
+  const dest = normalizeFolder(folder);
+  const taken = existing
+    .filter((n) => !n.deleted && normalizeFolder(n.folder) === dest)
+    .map((n) => n.slug);
+  const globalIds = existing.map((n) => n.id);
   const slug = uniqueSlug(title, taken);
+  const id = uniqueSlug(slug, globalIds);
   const stamp = nowIso();
   const content = body ?? `# ${title}\n\n`;
   return {
-    id: slug,
+    id,
     slug,
     title: titleFromBody(content, title),
     body: content,
+    folder: dest,
     created: stamp,
     updated: stamp,
     deleted: false,
@@ -24,16 +40,19 @@ export function createNote(title: string, existing: Note[], body?: string): Note
     lastSyncedBody: null,
     lastSyncedTitle: null,
     lastSyncedUpdated: null,
+    lastSyncedPath: null,
   };
 }
 
-export function touchNote(note: Note, patch: Partial<Pick<Note, 'body' | 'title'>>): Note {
+export function touchNote(note: Note, patch: Partial<Pick<Note, 'body' | 'title' | 'folder' | 'slug'>>): Note {
   const body = patch.body ?? note.body;
   const title = patch.title ?? titleFromBody(body, note.title);
   return {
     ...note,
     body,
     title,
+    folder: patch.folder != null ? normalizeFolder(patch.folder) : normalizeFolder(note.folder),
+    slug: patch.slug ?? note.slug,
     updated: nowIso(),
     dirty: true,
     deleted: false,
@@ -70,7 +89,21 @@ export function serializeForSync(note: Note): { title: string; body: string; upd
   return { title: note.title, body: note.body, updated: note.updated };
 }
 
+export function currentNotePath(note: Note): string {
+  return notePath(note);
+}
+
 export function noteChangedSinceSync(note: Note): boolean {
   if (note.lastSyncedBody == null) return note.dirty || !note.githubSha;
-  return note.body !== note.lastSyncedBody || note.title !== note.lastSyncedTitle;
+  const pathChanged = (note.lastSyncedPath ?? '') !== currentNotePath(note);
+  return note.body !== note.lastSyncedBody || note.title !== note.lastSyncedTitle || pathChanged;
+}
+
+export function findNoteByRoute(notes: Note[], routeKey: string): Note | undefined {
+  const live = notes.filter((n) => !n.deleted);
+  return (
+    live.find((n) => n.id === routeKey) ||
+    live.find((n) => n.slug === routeKey) ||
+    live.find((n) => currentNotePath(n) === routeKey || currentNotePath(n) === `${routeKey}.md`)
+  );
 }

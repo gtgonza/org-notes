@@ -1,9 +1,12 @@
-import type { AppSettings, GithubSettings, Note } from '../types';
+import type { AppSettings, Folder, GithubSettings, Note } from '../types';
+import { normalizeNote } from './notes';
+import { normalizeFolder } from './paths';
 
 const DB_NAME = 'org-notes';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const NOTES = 'notes';
 const META = 'meta';
+const FOLDERS = 'folders';
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -12,6 +15,7 @@ function openDb(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains(NOTES)) db.createObjectStore(NOTES, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(META)) db.createObjectStore(META);
+      if (!db.objectStoreNames.contains(FOLDERS)) db.createObjectStore(FOLDERS, { keyPath: 'path' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -31,7 +35,7 @@ export async function loadNotes(): Promise<Note[]> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(NOTES, 'readonly');
     const req = tx.objectStore(NOTES).getAll();
-    req.onsuccess = () => resolve((req.result as Note[]) ?? []);
+    req.onsuccess = () => resolve(((req.result as Note[]) ?? []).map(normalizeNote));
     req.onerror = () => reject(req.error);
   });
 }
@@ -39,7 +43,7 @@ export async function loadNotes(): Promise<Note[]> {
 export async function saveNote(note: Note): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(NOTES, 'readwrite');
-  tx.objectStore(NOTES).put(note);
+  tx.objectStore(NOTES).put(normalizeNote(note));
   await txDone(tx);
 }
 
@@ -47,7 +51,7 @@ export async function saveNotes(notes: Note[]): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(NOTES, 'readwrite');
   const store = tx.objectStore(NOTES);
-  for (const note of notes) store.put(note);
+  for (const note of notes) store.put(normalizeNote(note));
   await txDone(tx);
 }
 
@@ -56,7 +60,40 @@ export async function replaceAllNotes(notes: Note[]): Promise<void> {
   const tx = db.transaction(NOTES, 'readwrite');
   const store = tx.objectStore(NOTES);
   store.clear();
-  for (const note of notes) store.put(note);
+  for (const note of notes) store.put(normalizeNote(note));
+  await txDone(tx);
+}
+
+export async function loadFolders(): Promise<Folder[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(FOLDERS, 'readonly');
+    const req = tx.objectStore(FOLDERS).getAll();
+    req.onsuccess = () =>
+      resolve(
+        ((req.result as Folder[]) ?? []).map((folder) => ({
+          ...folder,
+          path: normalizeFolder(folder.path),
+          githubSha: folder.githubSha ?? null,
+        })),
+      );
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveFolder(folder: Folder): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(FOLDERS, 'readwrite');
+  tx.objectStore(FOLDERS).put({ ...folder, path: normalizeFolder(folder.path) });
+  await txDone(tx);
+}
+
+export async function saveFolders(folders: Folder[]): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(FOLDERS, 'readwrite');
+  const store = tx.objectStore(FOLDERS);
+  store.clear();
+  for (const folder of folders) store.put({ ...folder, path: normalizeFolder(folder.path) });
   await txDone(tx);
 }
 
@@ -80,13 +117,29 @@ export async function setMeta(key: string, value: unknown): Promise<void> {
 const SETTINGS_KEY = 'org-notes-settings';
 const GITHUB_KEY = 'org-notes-github';
 
+const DEFAULT_SETTINGS: AppSettings = {
+  theme: 'light',
+  viewMode: 'preview',
+  lastNoteId: null,
+  sidebarCollapsed: false,
+  collapsedFolders: [],
+  selectedFolder: '',
+};
+
 export function loadAppSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { theme: 'light', viewMode: 'preview', lastNoteId: null };
-    return { theme: 'light', viewMode: 'preview', lastNoteId: null, ...JSON.parse(raw) };
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      collapsedFolders: Array.isArray(parsed.collapsedFolders) ? parsed.collapsedFolders : [],
+      sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
+      selectedFolder: typeof parsed.selectedFolder === 'string' ? parsed.selectedFolder : '',
+    };
   } catch {
-    return { theme: 'light', viewMode: 'preview', lastNoteId: null };
+    return { ...DEFAULT_SETTINGS };
   }
 }
 

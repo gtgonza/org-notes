@@ -1,15 +1,30 @@
-import type { Note } from '../types';
+import type { Folder, Note } from '../types';
 
-function note(partial: Omit<Note, 'deleted' | 'dirty' | 'githubSha' | 'lastSyncedBody' | 'lastSyncedTitle' | 'lastSyncedUpdated'>): Note {
+function note(partial: Omit<Note, 'deleted' | 'dirty' | 'githubSha' | 'lastSyncedBody' | 'lastSyncedTitle' | 'lastSyncedUpdated' | 'lastSyncedPath' | 'folder'> & { folder?: string }): Note {
   return {
     ...partial,
+    folder: partial.folder ?? '',
     deleted: false,
     dirty: false,
     githubSha: null,
     lastSyncedBody: null,
     lastSyncedTitle: null,
     lastSyncedUpdated: null,
+    lastSyncedPath: null,
   };
+}
+
+export function starterFolders(now = new Date().toISOString()): Folder[] {
+  return [
+    {
+      path: 'Estudio',
+      created: now,
+      updated: now,
+      deleted: false,
+      dirty: false,
+      githubSha: null,
+    },
+  ];
 }
 
 export function starterNotes(now = new Date().toISOString()): Note[] {
@@ -28,6 +43,7 @@ Bienvenido a **Notas**. Es un cuaderno local, calmado y pensado para el teclado.
 
 - \`Cmd/Ctrl+K\` captura rápida
 - \`Cmd/Ctrl+P\` buscar o saltar a una nota
+- \`Cmd/Ctrl+\\\` contraer o expandir la barra lateral
 - \`Cmd/Ctrl+Enter\` marca TODO / DONE o una casilla
 - \`Tab\` en un encabezado pliega o despliega su sección
 - \`Shift+Tab\` cicla Panorama → Contenido → Todo
@@ -42,6 +58,10 @@ Los encabezados Markdown (\`#\`, \`##\`, \`###\`) se pliegan como en Org-mode. P
 Escribe \`[[\` para enlazar otra nota. Si no existe, se crea al abrir el enlace.
 
 Las #etiquetas filtran la lista. Prueba #guia o #ejemplo.
+
+# Secciones
+
+Agrupa notas en secciones como Estudio o Trabajo. Elige una sección para ver sus páginas. Las notas sueltas quedan en Sin sección.
 
 # Empieza por aquí
 
@@ -71,6 +91,7 @@ Captura rápida. Lo que llegue aquí se puede ordenar después.
       id: 'minimos-cuadrados',
       slug: 'minimos-cuadrados',
       title: 'Mínimos cuadrados',
+      folder: 'Estudio',
       created: now,
       updated: now,
       body: `# Mínimos cuadrados

@@ -27,3 +27,9 @@ export function slugFromFilename(name: string): string | null {
   if (!base.toLowerCase().endsWith('.md')) return null;
   return base.slice(0, -3);
 }
+
+export function folderFromFilename(path: string): string {
+  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean);
+  parts.pop();
+  return parts.join('/');
+}
