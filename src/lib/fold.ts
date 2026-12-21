@@ -64,9 +64,9 @@ export function nextGlobalFold(current: GlobalFold): GlobalFold {
 }
 
 export function globalFoldLabel(level: GlobalFold): string {
-  if (level === 'overview') return 'Plegado: panorama';
-  if (level === 'contents') return 'Plegado: contenido';
-  return 'Plegado: todo';
+  if (level === 'overview') return 'Solo títulos';
+  if (level === 'contents') return 'Títulos y secciones';
+  return 'Todo visible';
 }
 
 export function isHeadingFolded(

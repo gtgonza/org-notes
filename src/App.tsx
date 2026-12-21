@@ -68,9 +68,9 @@ import {
   renamedFolderPath,
 } from './lib/folders';
 import { replaceFolderPrefix } from './lib/paths';
-import { folderName, liveFolderPaths } from './lib/folderUi';
+import { folderName, liveFolderPaths, sectionColor } from './lib/folderUi';
 import { Sidebar } from './components/Sidebar';
-import { IconMenu } from './components/Icons';
+import { IconChevron, IconMenu, IconMore } from './components/Icons';
 
 type Route = { kind: 'home' } | { kind: 'note'; slug: string } | { kind: 'todos' };
 
@@ -522,6 +522,7 @@ export default function App() {
             onMode={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
             onTheme={(theme) => setSettings((s) => ({ ...s, theme }))}
             folders={liveFolderPaths(folders)}
+            sectionColors={settings.sectionColors}
             onFolder={(folder) => void moveNote(current, folder)}
             onBack={() => {
               void discardEmptyDrafts();
@@ -559,13 +560,14 @@ export default function App() {
             }}
           />
         ) : (
-          <div className="pane">
-            <p className="muted">Elige una nota o crea una nueva.</p>
+          <div className="pane empty-main">
+            <p>Elige una nota o crea una nueva.</p>
+            <p className="muted">Usa la barra lateral, Buscar o Captura rápida.</p>
           </div>
         )}
       </main>
 
-      <button className="fab" onClick={() => setCaptureOpen(true)} aria-label="Captura rápida">+</button>
+      <button className={`fab ${route.kind === 'note' ? 'fab-over-note' : ''}`} onClick={() => setCaptureOpen(true)} aria-label="Captura rápida">+</button>
 
       {captureOpen && (
         <CaptureModal
@@ -685,6 +687,7 @@ function NoteView(props: {
   note: Note;
   notes: Note[];
   folders: string[];
+  sectionColors: Record<string, string>;
   mode: ViewMode;
   theme: Theme;
   folded: number[];
@@ -713,40 +716,79 @@ function NoteView(props: {
     () => renderMarkdown(note.body, { notes: props.notes, foldedLines: props.folded, globalFold: props.globalFold }),
     [note.body, props.notes, props.folded, props.globalFold],
   );
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointer = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointer);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onPointer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
 
   return (
     <>
       <header className="topbar">
-        <div>
+        <div className="topbar-copy">
           <div className="note-heading-row">
-            <button className="icon-btn quiet mobile-only" onClick={props.onMenu} aria-label="Abrir barra lateral" title="Notas">
+            <button className="icon-btn quiet mobile-only" onClick={props.onBack} aria-label="Volver a notas" title="Notas">
+              <IconChevron size={18} className="back-chevron" />
+            </button>
+            <button className="icon-btn quiet mobile-only" onClick={props.onMenu} aria-label="Abrir barra lateral" title="Barra lateral">
               <IconMenu size={18} />
             </button>
-            <button className="text-btn mobile-only" onClick={props.onBack}>← Notas</button>
             <h2>{note.title}</h2>
           </div>
-          <label className="folder-picker">
-            <span className="muted">Sección</span>
-            <select value={note.folder} onChange={(e) => props.onFolder(e.target.value)}>
+          <label className="section-chip" style={{ ['--section' as string]: sectionColor(note.folder, props.sectionColors) }}>
+            <span className="section-dot" />
+            <select value={note.folder} onChange={(e) => props.onFolder(e.target.value)} aria-label="Sección de la nota">
               <option value="">Sin sección</option>
               {props.folders.map((folder) => (
-                <option key={folder} value={folder}>{folder}</option>
+                <option key={folder} value={folder}>{folder.replaceAll('/', ' / ')}</option>
               ))}
             </select>
           </label>
         </div>
         <div className="toolbar">
-          <div className="mode-row">
+          <div className="mode-switch" role="group" aria-label="Modo de la nota">
             <button className={`pill ${mode === 'edit' ? 'active' : ''}`} onClick={() => props.onMode('edit')}>Editar</button>
             <button className={`pill ${mode === 'preview' ? 'active' : ''}`} onClick={() => props.onMode('preview')}>Vista</button>
             <button className={`pill desktop-only ${mode === 'split' ? 'active' : ''}`} onClick={() => props.onMode('split')}>Dividido</button>
           </div>
-          <button className="text-btn" onClick={props.onCycleFold}>{globalFoldLabel(props.globalFold)}</button>
-          <button className="text-btn desktop-only" onClick={props.onExport}>Exportar</button>
-          <button className="text-btn desktop-only" onClick={props.onDelete}>Eliminar</button>
-          <button className="text-btn mobile-only" onClick={() => props.onTheme(props.theme === 'light' ? 'dark' : 'light')}>
-            {props.theme === 'light' ? 'Oscuro' : 'Claro'}
+          <button className="text-btn desktop-only" onClick={props.onCycleFold} title="Cambiar plegado">
+            {globalFoldLabel(props.globalFold)}
           </button>
+          <div className="header-menu" ref={menuRef}>
+            <button
+              className="icon-btn quiet"
+              aria-label="Más acciones de la nota"
+              title="Más acciones"
+              onClick={() => setMenuOpen((open) => !open)}
+            >
+              <IconMore size={16} />
+            </button>
+            {menuOpen && (
+              <div className="row-menu header-menu-pop" style={{ position: 'absolute', top: 'calc(100% + 6px)', right: 0 }}>
+                <button className="mobile-only" onClick={() => { setMenuOpen(false); props.onCycleFold(); }}>
+                  {globalFoldLabel(props.globalFold)}
+                </button>
+                <button onClick={() => { setMenuOpen(false); props.onExport(); }}>Exportar</button>
+                <button className="mobile-only" onClick={() => { setMenuOpen(false); props.onTheme(props.theme === 'light' ? 'dark' : 'light'); }}>
+                  {props.theme === 'light' ? 'Oscuro' : 'Claro'}
+                </button>
+                <button className="danger-item" onClick={() => { setMenuOpen(false); props.onDelete(); }}>Eliminar</button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
       <div className={`workspace ${mode === 'split' ? 'split' : ''}`}>
@@ -917,7 +959,10 @@ function LineEditor(props: {
           <div key={index} className={`line ${heading ? 'heading' : ''}`}>
             {heading ? (
               <button className="fold-btn" onClick={() => props.onToggleFold(index)} aria-label="Plegar sección">
-                {props.folded.includes(index) || props.globalFold !== 'all' ? '▸' : '▾'}
+                <IconChevron
+                  size={14}
+                  className={`section-chevron ${props.folded.includes(index) || props.globalFold !== 'all' ? 'closed' : 'open'}`}
+                />
               </button>
             ) : (
               <span />
@@ -1026,11 +1071,15 @@ function Preview(props: {
 }
 
 function Backlinks(props: { items: { fromId: string; fromTitle: string; snippet: string }[]; onOpen: (id: string) => void }) {
+  const [open, setOpen] = useState(true);
   if (!props.items.length) return null;
   return (
     <section className="backlinks">
-      <h3>Enlaces entrantes</h3>
-      {props.items.map((item) => (
+      <button className="backlinks-toggle" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
+        <IconChevron size={14} className={`section-chevron ${open ? 'open' : 'closed'}`} />
+        <h3>Enlaces entrantes · {props.items.length}</h3>
+      </button>
+      {open && props.items.map((item) => (
         <button key={item.fromId} className="backlink" onClick={() => props.onOpen(item.fromId)}>
           <strong>{item.fromTitle}</strong>
           <span>{item.snippet}</span>
@@ -1049,16 +1098,18 @@ function TodosView(props: {
   return (
     <>
       <header className="topbar">
-        <div>
-          <button className="text-btn" onClick={props.onBack}>← Notas</button>
-          <h2>Pendientes</h2>
+        <div className="topbar-copy">
+          <div className="note-heading-row">
+            <button className="text-btn" onClick={props.onBack}>← Notas</button>
+            <h2>Pendientes</h2>
+          </div>
         </div>
       </header>
       <div className="pane">
         {props.todos.length === 0 && <p className="muted">No hay pendientes abiertos.</p>}
         {props.todos.map((item) => (
           <div key={`${item.noteId}-${item.line}`} className="todo-row">
-            <button className="check" onClick={() => props.onToggle(item.noteId, item.line)}>☐</button>
+            <button className="check" onClick={() => props.onToggle(item.noteId, item.line)} aria-label="Marcar como hecho" />
             <button className="line-text" onClick={() => props.onOpen(item.noteId, item.line)}>
               {displayText(item.text)} <span className="muted">· {item.noteTitle}</span>
             </button>
@@ -1080,13 +1131,13 @@ function CaptureModal(props: {
     <div className="overlay" onClick={props.onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h3>Captura rápida</h3>
-        <div className="mode-row">
+        <div className="mode-switch" role="group" aria-label="Destino de la captura">
           <button className={`pill ${mode === 'inbox' ? 'active' : ''}`} onClick={() => setMode('inbox')}>Añadir a Inbox</button>
           <button className={`pill ${mode === 'note' ? 'active' : ''}`} onClick={() => setMode('note')}>Nueva nota</button>
         </div>
         <textarea
           className="field"
-          style={{ minHeight: '7rem', marginTop: '0.7rem' }}
+          style={{ minHeight: '7rem', marginTop: '0.75rem' }}
           autoFocus
           placeholder={mode === 'inbox' ? 'Una idea, una tarea, un apunte…' : 'Título de la nota'}
           value={text}
@@ -1098,11 +1149,12 @@ function CaptureModal(props: {
             }
           }}
         />
-        <p className="hint">Cmd/Ctrl+Enter para guardar.</p>
+        <p className="hint capture-hint">Pulsa {typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'}Intro para guardar.</p>
         <div className="modal-actions">
           <button className="text-btn" onClick={props.onClose}>Cancelar</button>
           <button
             className="primary"
+            disabled={!text.trim()}
             onClick={() => {
               if (!text.trim()) return;
               if (mode === 'inbox') props.onInbox(text);
@@ -1122,16 +1174,16 @@ function SwitcherModal(props: { notes: Note[]; onClose: () => void; onPick: (not
   const hits = searchNotes(props.notes, q);
   return (
     <div className="overlay" onClick={props.onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Buscar</h3>
-        <input className="search" autoFocus placeholder="Notas, encabezados, etiquetas, secciones" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="modal palette" onClick={(e) => e.stopPropagation()}>
+        <input className="search" autoFocus placeholder="Buscar notas, encabezados, etiquetas…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar" />
         <div className="suggest">
-          {hits.length === 0 && <p className="muted">Sin resultados</p>}
+          {hits.length === 0 && <p className="muted empty-pages">No hay notas que coincidan.</p>}
           {hits.slice(0, 16).map((hit) => (
             <button key={hit.note.id} onClick={() => props.onPick(hit.note)}>
-              {hit.note.title}
-              {hit.note.folder ? <span className="muted"> · {hit.note.folder}</span> : null}
-              {hit.reason ? <span className="muted"> · {hit.reason}</span> : null}
+              <span className="suggest-hit">
+                <strong>{hit.note.title}</strong>
+                <span>{hit.note.folder || hit.reason || 'Sin sección'}</span>
+              </span>
             </button>
           ))}
         </div>
@@ -1192,12 +1244,14 @@ function SettingsModal(props: {
           token fine-grained solo para ese repo, con permiso <strong>Contents: Read and write</strong>.
           El token se guarda únicamente en este dispositivo y solo se envía a api.github.com.
         </p>
-        <label className="hint">Repositorio (owner/repo)</label>
-        <input className="field" value={form.repo} onChange={(e) => setForm({ ...form, repo: e.target.value })} placeholder="gtgonza/notas-privadas" />
-        <label className="hint">Rama</label>
-        <input className="field" value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} placeholder="main" />
-        <label className="hint">Token personal</label>
-        <input className="field" type="password" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} placeholder="github_pat_…" />
+        <div className="settings-form">
+          <label className="hint">Repositorio (owner/repo)</label>
+          <input className="field" value={form.repo} onChange={(e) => setForm({ ...form, repo: e.target.value })} placeholder="gtgonza/notas-privadas" />
+          <label className="hint">Rama</label>
+          <input className="field" value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} placeholder="main" />
+          <label className="hint">Token personal</label>
+          <input className="field" type="password" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} placeholder="github_pat_…" />
+        </div>
         <div className="modal-actions">
           <button className="text-btn" onClick={props.onExportAll}>Exportar .zip</button>
           <button className="text-btn" onClick={props.onClose}>Cerrar</button>

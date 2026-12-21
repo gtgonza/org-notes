@@ -15,6 +15,7 @@ import { hasPinnedItems, SECTION_PALETTE, UNFILED_COLLAPSE_KEY } from '../lib/si
 import {
   IconCapture,
   IconChevron,
+  IconClose,
   IconCopy,
   IconDownload,
   IconFolderPlus,
@@ -105,6 +106,7 @@ function SidebarRail(props: SidebarProps) {
         {props.todoCount > 0 && <span className="rail-dot">{props.todoCount > 9 ? '9+' : props.todoCount}</span>}
       </button>
       <div className="rail-spacer" />
+      <div className="rail-rule" aria-hidden="true" />
       <button className="rail-btn" title={props.theme === 'light' ? 'Oscuro' : 'Claro'} aria-label={props.theme === 'light' ? 'Oscuro' : 'Claro'} onClick={props.onTheme}>
         {props.theme === 'light' ? <IconMoon size={16} /> : <IconSun size={16} />}
       </button>
@@ -142,8 +144,8 @@ function SidebarExpanded(props: SidebarProps) {
             <IconPanel size={16} />
           </button>
           {props.drawerOpen && (
-            <button className="text-btn mobile-only drawer-close" onClick={props.onCloseDrawer}>
-              Cerrar
+            <button className="mobile-only drawer-close" onClick={props.onCloseDrawer} aria-label="Cerrar barra lateral" title="Cerrar">
+              <IconClose size={16} />
             </button>
           )}
         </div>
@@ -153,9 +155,9 @@ function SidebarExpanded(props: SidebarProps) {
         <IconSearch size={16} />
         <input
           className="search"
-          placeholder="Notas, encabezados, etiquetas, secciones"
+          placeholder="Buscar notas…"
           aria-label="Buscar en todas las notas, encabezados, etiquetas y secciones"
-          title="Buscar en todas las notas, encabezados, etiquetas y secciones"
+          title="Buscar en notas, encabezados, etiquetas y secciones"
           value={props.query}
           onChange={(e) => props.onQuery(e.target.value)}
         />
@@ -278,7 +280,7 @@ function SidebarExpanded(props: SidebarProps) {
           }}
         >
           <div className="pages-toolbar">
-            <span className="group-label">{filtering ? 'Resultados' : `Notas · ${sectionLabel(selected)}`}</span>
+            <span className="group-label">{filtering ? 'Resultados' : sectionLabel(selected)}</span>
             {!filtering && (
               <button className="text-btn folder-add" onClick={() => props.onCreateNote(selected)} title="Nueva nota en esta sección">
                 <IconPlus size={16} />
@@ -287,7 +289,7 @@ function SidebarExpanded(props: SidebarProps) {
             )}
           </div>
           {pageNotes.length === 0 && (
-            <p className="muted empty-pages">{filtering ? 'Sin resultados' : 'No hay notas en esta sección.'}</p>
+            <p className="muted empty-pages">{filtering ? 'Sin resultados' : 'Aún no hay notas aquí.'}</p>
           )}
           {pageNotes.map((note) => (
             <NoteRow
@@ -309,12 +311,16 @@ function SidebarExpanded(props: SidebarProps) {
         </div>
       )}
 
-      <div className="nav-row sidebar-foot">
-        <button className="text-btn" onClick={props.onSettings}>Ajustes</button>
-        <button className="text-btn" onClick={props.onSync}>
-          <IconSync size={16} /> Sincronizar
+      <div className="sidebar-foot">
+        <button className="side-action" onClick={props.onSettings} title="Ajustes">
+          <IconSettings size={16} />
+          <span>Ajustes</span>
         </button>
-        <span className="sync-status">{syncLabel(props.syncStatus, props.syncMessage)}</span>
+        <button className="side-action" onClick={props.onSync} title="Sincronizar">
+          <IconSync size={16} />
+          <span>Sincronizar</span>
+          {syncLabel(props.syncStatus, props.syncMessage) ? <em>{syncLabel(props.syncStatus, props.syncMessage)}</em> : null}
+        </button>
       </div>
     </aside>
   );
@@ -517,7 +523,7 @@ function NoteRow(props: {
         </strong>
         <span>
           {props.showFolder ? `${sectionLabel(props.note.folder)} · ` : ''}
-          {new Date(props.note.updated).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })}
+          {formatNoteDate(props.note.updated)}
         </span>
       </button>
       <button className="icon-btn quiet note-more" title="Acciones de la nota" onClick={() => { setMenuOpen((open) => !open); setMoveOpen(false); setConfirmDelete(false); }}>
@@ -602,4 +608,12 @@ function syncLabel(status: SyncStatus, message: string) {
   if (status === 'ok') return 'Al día';
   if (status === 'offline') return 'Sin conexión';
   return '';
+}
+
+function formatNoteDate(value: string) {
+  const date = new Date(value);
+  const now = new Date();
+  const sameDay = date.toDateString() === now.toDateString();
+  if (sameDay) return date.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+  return date.toLocaleDateString('es', { day: 'numeric', month: 'short' });
 }
