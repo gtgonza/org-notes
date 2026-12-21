@@ -69,7 +69,9 @@ import {
   moveNoteToFolder,
   renameFolder,
   renamedFolderPath,
+  upsertFolder,
 } from './lib/folders';
+import { continueListOnEnter, indentListLine, isListLine } from './lib/lists';
 import { replaceFolderPrefix } from './lib/paths';
 import { folderName, liveFolderPaths, sectionColor } from './lib/folderUi';
 import { Sidebar } from './components/Sidebar';
@@ -211,6 +213,11 @@ export default function App() {
     engineRef.current?.notifyLocalChange();
   }, []);
 
+  const notifyStructuralChange = useCallback(() => {
+    if (applyingRemote.current) return;
+    engineRef.current?.notifyStructuralChange();
+  }, []);
+
   const persist = useCallback((next: Note) => {
     setNotes((prev) => {
       const updated = prev.map((n) => (n.id === next.id ? next : n));
@@ -224,12 +231,13 @@ export default function App() {
     notifyLocalChange();
   }, [notifyLocalChange]);
 
-  const persistNow = useCallback(async (nextNotes: Note[]) => {
+  const persistNow = useCallback(async (nextNotes: Note[], structural = false) => {
     setNotes(nextNotes);
     notesRef.current = nextNotes;
     await saveNotes(nextNotes);
-    notifyLocalChange();
-  }, [notifyLocalChange]);
+    if (structural) notifyStructuralChange();
+    else notifyLocalChange();
+  }, [notifyLocalChange, notifyStructuralChange]);
 
   const discardEmptyDrafts = useCallback(async (keepId?: string | null) => {
     const state = loadDraftState();
@@ -264,8 +272,8 @@ export default function App() {
     setFolders(nextFolders);
     foldersRef.current = nextFolders;
     await saveFolders(nextFolders);
-    notifyLocalChange();
-  }, [notifyLocalChange]);
+    notifyStructuralChange();
+  }, [notifyStructuralChange]);
 
   const openNote = useCallback((note: Note) => {
     void discardEmptyDrafts(note.id);
@@ -315,7 +323,7 @@ export default function App() {
   const moveNote = useCallback(async (note: Note, folder: string) => {
     const moved = moveNoteToFolder(note, folder, notes);
     if (folder) await persistFolders(ensureFolderPath(folders, folder));
-    await persistNow(notes.map((item) => (item.id === note.id ? moved : item)));
+    await persistNow(notes.map((item) => (item.id === note.id ? moved : item)), true);
     setSettings((s) => ({ ...s, selectedFolder: folder }));
   }, [folders, notes, persistFolders, persistNow]);
 
@@ -489,7 +497,7 @@ export default function App() {
           if (!confirm(message)) return;
           const next = deleteFolder(folders, notes, path, 'root');
           void persistFolders(next.folders);
-          void persistNow(next.notes);
+          void persistNow(next.notes, true);
           setSettings((s) => ({
             ...s,
             sectionColors: dropFolderKeys(s.sectionColors, path),
@@ -513,7 +521,7 @@ export default function App() {
           void (async () => {
             const next = notesRef.current.map((item) => (item.id === note.id ? softDeleteNote(item) : item));
             saveDraftState(forgetDraft(loadDraftState(), note.id));
-            await persistNow(next);
+            await persistNow(next, true);
             setSettings((s) => ({ ...s, pinnedNotes: s.pinnedNotes.filter((id) => id !== note.id) }));
             if (currentIdRef.current === note.id) go({ kind: 'home' });
           })();
@@ -622,7 +630,7 @@ export default function App() {
               if (!confirm(`¿Eliminar “${current.title}”?`)) return;
               const next = notes.map((n) => (n.id === current.id ? softDeleteNote(n) : n));
               saveDraftState(forgetDraft(loadDraftState(), current.id));
-              await persistNow(next);
+              await persistNow(next, true);
               setSettings((s) => ({ ...s, pinnedNotes: s.pinnedNotes.filter((id) => id !== current.id) }));
               go({ kind: 'home' });
             }}
@@ -684,6 +692,7 @@ export default function App() {
             githubRef.current = next;
             setGithub(next);
             saveGithubSettings(next);
+            if (next.repo.trim() && next.token.trim()) void engineRef.current?.syncNow();
           }}
           onSync={() => void syncNow()}
           onExportAll={() => void exportAllZip(notes)}
@@ -699,14 +708,14 @@ export default function App() {
           onSave={async (name) => {
             if (folderDialog.mode === 'create') {
               const created = createFolder(name, folders, folderDialog.parent ?? '');
-              await persistFolders([...folders, created]);
+              await persistFolders(upsertFolder(folders, created));
               setSettings((s) => ({ ...s, selectedFolder: created.path }));
             } else if (folderDialog.path) {
               const from = folderDialog.path;
               const next = renameFolder(folders, notes, from, name);
               const dest = renamedFolderPath(folders, next.folders, from);
               await persistFolders(next.folders);
-              await persistNow(next.notes);
+              await persistNow(next.notes, true);
               setSettings((s) => ({
                 ...s,
                 sectionColors: remapFolderRecord(s.sectionColors, from, dest),
@@ -985,6 +994,18 @@ function LineEditor(props: {
       props.onToggleFold(index);
       return;
     }
+    if (e.key === 'Tab' && isListLine(value) && !headingAtLine(props.body, index)) {
+      e.preventDefault();
+      const indented = indentListLine(value, e.shiftKey ? -1 : 1);
+      setLine(index, indented);
+      const delta = indented.length - value.length;
+      const nextCursor = Math.max(0, start + delta);
+      setCursor(nextCursor);
+      window.requestAnimationFrame(() => {
+        inputRef.current?.setSelectionRange(nextCursor, nextCursor);
+      });
+      return;
+    }
     if (e.key === 'Tab' && e.shiftKey) {
       e.preventDefault();
       props.onCycleFold();
@@ -1007,7 +1028,22 @@ function LineEditor(props: {
     }
     if (e.key === 'Enter') {
       e.preventDefault();
+      const continued = continueListOnEnter(value, start);
       const next = [...lines];
+      if (continued) {
+        next[index] = continued.current;
+        if (continued.exitList) {
+          props.onBody(next.join('\n'));
+          setActive(index);
+          setCursor(continued.cursor);
+          return;
+        }
+        next.splice(index + 1, 0, continued.next);
+        props.onBody(next.join('\n'));
+        setActive(index + 1);
+        setCursor(continued.cursor);
+        return;
+      }
       next[index] = value.slice(0, start);
       next.splice(index + 1, 0, value.slice(start));
       props.onBody(next.join('\n'));
@@ -1362,7 +1398,6 @@ function SettingsModal(props: {
             className="text-btn"
             onClick={() => {
               props.onSave(form);
-              props.onSync();
             }}
           >
             Sincronizar ahora
@@ -1371,7 +1406,6 @@ function SettingsModal(props: {
             className="primary"
             onClick={() => {
               props.onSave(form);
-              props.onSync();
             }}
           >
             Guardar

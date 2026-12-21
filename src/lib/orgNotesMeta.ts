@@ -67,6 +67,28 @@ export function metadataEquals(a: OrgNotesMetadata | null | undefined, b: OrgNot
   return serializeComparable(a) === serializeComparable(b);
 }
 
+export function stripDeletedFolders(metadata: OrgNotesMetadata, deleted: Iterable<string>): OrgNotesMetadata {
+  const removed = new Set([...deleted].map(normalizeFolder).filter(Boolean));
+  const keepPath = (path: string) => {
+    const target = normalizeFolder(path);
+    if (!target) return true;
+    for (const root of removed) {
+      if (target === root || target.startsWith(`${root}/`)) return false;
+    }
+    return true;
+  };
+  const sectionColors: Record<string, string> = {};
+  for (const [path, color] of Object.entries(metadata.sectionColors)) {
+    if (keepPath(path)) sectionColors[path] = color;
+  }
+  return {
+    ...metadata,
+    sectionColors,
+    pinnedFolders: metadata.pinnedFolders.filter(keepPath),
+    emptyFolders: metadata.emptyFolders.filter(keepPath),
+  };
+}
+
 export function metadataHasContent(metadata: OrgNotesMetadata | null | undefined): boolean {
   if (!metadata) return false;
   return (

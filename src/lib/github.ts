@@ -204,6 +204,35 @@ export async function getBranchHead(repo: string, branch: string, token: string)
   return { commitSha, treeSha: commit.tree.sha };
 }
 
+export async function listRemoteBlobPaths(repo: string, branch: string, token: string): Promise<Set<string>> {
+  const { owner, name } = parseRepo(repo);
+  const res = await request(
+    token,
+    `/repos/${owner}/${name}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+  );
+  if (res.status === 404 || res.status === 409) {
+    const repoRes = await request(token, `/repos/${owner}/${name}`);
+    if (repoRes.status === 404) throw new GithubError('No se encontró el repositorio o el token no tiene acceso.', 404, 'not-found');
+    if (res.status === 409) return new Set();
+    const walked = await listContentsRecursive(repo, branch, token);
+    return new Set(walked.filter((entry) => entry.type !== 'tree').map((entry) => entry.path));
+  }
+  if (!res.ok) throw await githubError(res);
+  const data = (await res.json()) as {
+    truncated?: boolean;
+    tree?: Array<{ path: string; type: string; sha: string }>;
+  };
+  if (data.truncated) {
+    const walked = await listContentsRecursive(repo, branch, token);
+    return new Set(walked.filter((entry) => entry.type !== 'tree').map((entry) => entry.path));
+  }
+  return new Set((data.tree ?? []).filter((entry) => entry.type !== 'tree').map((entry) => entry.path));
+}
+
+export function isConflictError(error: unknown): boolean {
+  return error instanceof GithubError && (error.kind === 'conflict' || error.status === 409 || error.status === 422);
+}
+
 export async function listRemoteTree(repo: string, branch: string, token: string): Promise<RemoteTree> {
   const { owner, name } = parseRepo(repo);
   const res = await request(
@@ -400,7 +429,8 @@ export async function commitTreeChanges(options: {
   message: string;
   expectedHeadSha?: string | null;
 }): Promise<{ commitSha: string; blobShas: Record<string, string> }> {
-  const changes = dedupeChanges(options.changes);
+  const remotePaths = await listRemoteBlobPaths(options.repo, options.branch, options.token);
+  const changes = dedupeChanges(options.changes).filter((change) => change.content != null || remotePaths.has(change.path));
   if (!changes.length) {
     const head = await getBranchHead(options.repo, options.branch, options.token);
     return { commitSha: head?.commitSha ?? '', blobShas: {} };

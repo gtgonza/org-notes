@@ -38,11 +38,38 @@ export function uniqueFolderPath(desired: string, taken: Iterable<string>): stri
   return candidate;
 }
 
+export function deletedFolderPaths(folders: Folder[]): Set<string> {
+  return new Set(
+    folders.filter((folder) => folder.deleted).map((folder) => normalizeFolder(folder.path)).filter(Boolean),
+  );
+}
+
+export function isDeletedFolderPath(path: string, deleted: Iterable<string>): boolean {
+  const target = normalizeFolder(path);
+  if (!target) return false;
+  for (const item of deleted) {
+    const root = normalizeFolder(item);
+    if (!root) continue;
+    if (target === root || target.startsWith(`${root}/`)) return true;
+  }
+  return false;
+}
+
 export function createFolder(name: string, existing: Folder[], parent = ''): Folder {
   const segment = sanitizeFolderSegment(name) || 'Carpeta';
   const taken = existing.filter((folder) => !folder.deleted).map((folder) => folder.path);
   const path = uniqueFolderPath(joinFolder(parent, segment), taken);
   const stamp = nowIso();
+  const tombstone = existing.find((folder) => folder.deleted && normalizeFolder(folder.path) === path);
+  if (tombstone) {
+    return {
+      ...tombstone,
+      path,
+      deleted: false,
+      dirty: true,
+      updated: stamp,
+    };
+  }
   return {
     path,
     created: stamp,
@@ -53,12 +80,25 @@ export function createFolder(name: string, existing: Folder[], parent = ''): Fol
   };
 }
 
-export function ensureFolderPath(folders: Folder[], path: string): Folder[] {
+export function upsertFolder(folders: Folder[], folder: Folder): Folder[] {
+  const index = folders.findIndex((item) => normalizeFolder(item.path) === normalizeFolder(folder.path));
+  if (index === -1) return [...folders, folder];
+  const next = [...folders];
+  next[index] = folder;
+  return next;
+}
+
+export function ensureFolderPath(
+  folders: Folder[],
+  path: string,
+  options: { reviveDeleted?: boolean } = {},
+): Folder[] {
+  const reviveDeleted = options.reviveDeleted !== false;
   const next = [...folders];
   for (const ancestor of ancestorFolders(path)) {
     const existing = findFolder(next, ancestor);
     if (existing) {
-      if (existing.deleted) {
+      if (existing.deleted && reviveDeleted) {
         const index = next.findIndex((folder) => folder.path === existing.path);
         next[index] = { ...existing, deleted: false, dirty: true, updated: nowIso() };
       }
@@ -138,6 +178,7 @@ export function renameFolder(
 
   const stamp = nowIso();
   const nextFolders = folders.map((folder) => {
+    if (folder.deleted) return folder;
     if (!isInsideFolder(folder.path, source) && folder.path !== source) return folder;
     return {
       ...folder,
@@ -146,6 +187,19 @@ export function renameFolder(
       dirty: true,
     };
   });
+  const livePaths = new Set(nextFolders.filter((folder) => !folder.deleted).map((folder) => folder.path));
+  for (const folder of folders) {
+    if (folder.deleted) continue;
+    if (folder.path !== source && !folder.path.startsWith(`${source}/`)) continue;
+    if (livePaths.has(folder.path)) continue;
+    if (nextFolders.some((item) => item.path === folder.path && item.deleted)) continue;
+    nextFolders.push({
+      ...folder,
+      deleted: true,
+      dirty: true,
+      updated: stamp,
+    });
+  }
   const nextNotes = notes.map((note) => {
     if (note.deleted || !isInsideFolder(note.folder, source)) return note;
     return {
