@@ -53,14 +53,14 @@ También puedes exportar una nota en `.md` o todas en un `.zip`. El `.zip` conse
 - `Cmd/Ctrl+P` buscar o saltar a una nota
 - En Pendientes, `Lista` agrupa por fecha y `Calendario` muestra el mes
 - En el editor, `[[` sugiere notas y `@` en una tarea ofrece Hoy, Mañana o una fecha
-- `Cmd/Ctrl+\` o `Cmd/Ctrl+B` contraer o expandir la barra lateral
+- `Cmd/Ctrl+\` contraer o expandir la barra lateral
+- `Cmd/Ctrl+B` negrita, `Cmd/Ctrl+I` cursiva
 - `Cmd/Ctrl+Enter` TODO / DONE
-- En Editar, el texto de la nota es un único documento continuo: se puede hacer clic en cualquier carácter y seleccionar varias líneas
+- La nota se edita en un único editor Markdown en vivo: títulos, listas, casillas, enlaces `[[...]]` y ecuaciones se ven mientras escribes
 - `Tab` pliega un encabezado; en una lista, indenta el ítem
 - `Shift+Tab` cicla Panorama → Contenido → Todo; en una lista, quita indentación
 - `Enter` continúa viñetas, casillas y listas numeradas; en un ítem vacío indentado, sale un nivel; en un ítem vacío de primer nivel, sale de la lista
-- `Backspace` al inicio del texto de un ítem indentado quita un nivel; en el primer nivel, quita el marcador
-- `Cmd/Ctrl+E` Editar / Vista
-- El plegado de encabezados se ve en Vista; en Editar el texto permanece completo y seleccionable
+- `Backspace` al inicio de un ítem indentado quita un nivel
+- El menú `...` incluye Ortografía, Exportar y el tamaño de texto
 
 En el escritorio, la barra lateral se puede contraer a una columna estrecha de iconos. Las notas se agrupan en secciones, al estilo de un cuaderno: eliges una sección y ves sus páginas.

@@ -84,7 +84,7 @@ describe('folder organization', () => {
     const existing = [note({ id: 'nota', title: 'Nota', body: '# Nota\n', slug: 'nueva-nota', folder: '' })];
     const created = createNote('Nueva nota', existing, undefined, 'Trabajo');
     expect(created.folder).toBe('Trabajo');
-    expect(created.slug).toBe('nueva-nota');
+    expect(created.slug).toBe('nueva-nota-2');
     expect(created.id).not.toBe('nota');
   });
 });

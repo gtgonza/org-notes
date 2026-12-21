@@ -2,6 +2,7 @@ import {
   canAddDictionaryToken,
   dictionaryHasWord,
 } from './dictionary';
+import { maskMathRegions } from './inlineMath';
 
 export interface SpellIssue {
   id: string;
@@ -18,15 +19,11 @@ export const LANGUAGETOOL_URL = 'https://api.languagetool.org/v2/check';
 const WIKILINK_RE = /\[\[[^\]]+\]\]/g;
 const TAG_RE = /(^|[\s([{"'])#([\p{L}\p{N}_/-]+)/gu;
 const INLINE_CODE_RE = /`[^`\n]+`/g;
-const DISPLAY_MATH_RE = /\$\$[\s\S]+?\$\$/g;
-const INLINE_MATH_RE = /\$[^$\n]+\$/g;
-
 export function spellcheckMask(text: string): boolean[] {
   const mask = new Array<boolean>(text.length).fill(false);
   markFencedCode(text, mask);
   markMatches(text, mask, INLINE_CODE_RE);
-  markMatches(text, mask, DISPLAY_MATH_RE);
-  markMatches(text, mask, INLINE_MATH_RE);
+  maskMathRegions(text, mask);
   markMatches(text, mask, WIKILINK_RE);
   markTags(text, mask);
   return mask;

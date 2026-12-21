@@ -101,4 +101,5 @@ export interface AppSettings {
   pinnedNotes: string[];
   pinnedFolders: string[];
   pinnedCollapsed: boolean;
+  editorFontSize: number;
 }

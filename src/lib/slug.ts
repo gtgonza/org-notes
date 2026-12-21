@@ -9,6 +9,17 @@ export function slugify(input: string): string {
   return slug || 'nota';
 }
 
+export function titleSlug(title: string, fallbackId: string): string {
+  const slug = title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return slug || fallbackId;
+}
+
 export function uniqueSlug(base: string, taken: Iterable<string>): string {
   const used = new Set(taken);
   const root = slugify(base);

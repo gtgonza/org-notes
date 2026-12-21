@@ -6,7 +6,6 @@ import type {
   Note,
   SyncStatus,
   Theme,
-  ViewMode,
 } from './types';
 import {
   deleteNoteRecord,
@@ -23,7 +22,7 @@ import {
   setMeta,
 } from './lib/db';
 import { starterFolders, starterNotes } from './lib/starter';
-import { appendInboxEntry, createNote, findInbox, findNoteByRoute, liveNotes, nowIso, touchNote } from './lib/notes';
+import { appendInboxEntry, assignNoteSlugs, createNote, findInbox, findNoteByRoute, liveNotes, nowIso, touchNote } from './lib/notes';
 import {
   discardDraftNotes,
   draftsToDiscard,
@@ -48,8 +47,8 @@ import { noteHasTag } from './lib/tags';
 import { searchNotes } from './lib/search';
 import { computeBacklinks } from './lib/backlinks';
 import { globalFoldLabel, nextGlobalFold, toggleFoldedLine } from './lib/fold';
-import { offsetForLine } from './lib/editor';
-import { collectTodos, cycleHeadingTodo, openTodos, setDueDateOnLine, toggleTodoOnLine } from './lib/todos';
+import { collectTodos, openTodos, setDueDateOnLine, toggleTodoOnLine } from './lib/todos';
+import { clampEditorFontSize } from './lib/fontSize';
 import { resolveNote } from './lib/wikilinks';
 import { switcherItems, type SwitcherItem } from './lib/switcher';
 import {
@@ -62,7 +61,6 @@ import {
   undoToastLabel,
   type DeleteUndo,
 } from './lib/undoDelete';
-import { renderMarkdown } from './lib/render';
 import { exportAllZip, exportNoteMarkdown } from './lib/export';
 import {
   FirebaseSyncEngine,
@@ -95,8 +93,10 @@ import { folderName, liveFolderPaths, sectionColor, sectionLabel } from './lib/f
 import { Sidebar } from './components/Sidebar';
 import { PendientesView, type PendientesMode } from './components/Pendientes';
 import { UndoToast } from './components/Toast';
-import { DocumentEditor } from './components/DocumentEditor';
+import { LiveEditor } from './components/LiveEditor';
+import { FontSizeControl } from './components/FontSizeControl';
 import { SpellcheckPanel } from './components/SpellcheckPanel';
+import { TutorialModal } from './components/TutorialModal';
 import { IconChevron, IconMenu, IconMore } from './components/Icons';
 import {
   addDictionaryWord,
@@ -116,10 +116,20 @@ function parseRoute(): Route {
   return { kind: 'home' };
 }
 
+function noteHash(slug: string) {
+  return `#/n/${encodeURIComponent(slug)}`;
+}
+
 function go(route: Route) {
-  if (route.kind === 'note') window.location.hash = `#/n/${encodeURIComponent(route.slug)}`;
+  if (route.kind === 'note') window.location.hash = noteHash(route.slug);
   else if (route.kind === 'todos') window.location.hash = route.mode === 'calendario' ? '#/calendario' : '#/pendientes';
   else window.location.hash = '#/';
+}
+
+function replaceNoteHash(slug: string) {
+  const next = noteHash(slug);
+  if (window.location.hash === next) return;
+  window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${next}`);
 }
 
 function isMod(e: KeyboardEvent) {
@@ -169,6 +179,14 @@ export default function App() {
   }, [notes, route]);
   currentIdRef.current = current?.id ?? null;
 
+  useEffect(() => {
+    if (route.kind !== 'note' || !current) return;
+    const clean = current.slug || current.id;
+    if (route.slug === clean && window.location.hash === noteHash(clean)) return;
+    replaceNoteHash(clean);
+    if (route.slug !== clean) setRoute({ kind: 'note', slug: clean });
+  }, [current, route]);
+
   const visibleNotes = useMemo(() => {
     const hits = searchNotes(notes, query);
     return hits.map((h) => h.note).filter((n) => (tag ? noteHasTag(n, tag) : true));
@@ -197,6 +215,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', settings.theme === 'dark');
+    document.documentElement.style.setProperty('--editor-font-size', `${clampEditorFontSize(settings.editorFontSize)}px`);
     saveAppSettings(settings);
   }, [settings]);
 
@@ -227,13 +246,15 @@ export default function App() {
         stored = discardDraftNotes(stored, leftover);
         await saveNotes(stored);
       }
+      stored = assignNoteSlugs(stored);
+      await saveNotes(stored);
       setNotes(stored);
       setFolders(storedFolders);
       setFolds(savedFolds);
       setReady(true);
       if (!window.location.hash) {
         const last = stored.find((n) => n.id === settings.lastNoteId && !n.deleted);
-        if (last && window.innerWidth > 860) go({ kind: 'note', slug: last.id });
+        if (last && window.innerWidth > 860) go({ kind: 'note', slug: last.slug || last.id });
       }
     })().catch((err) => {
       console.error(err);
@@ -368,7 +389,7 @@ export default function App() {
     void discardEmptyDrafts(note.id);
     setSettings((s) => ({ ...s, lastNoteId: note.id, selectedFolder: note.folder }));
     setDrawerOpen(false);
-    go({ kind: 'note', slug: note.id });
+    go({ kind: 'note', slug: note.slug || note.id });
   }, [discardEmptyDrafts]);
 
   const openOrCreate = useCallback(
@@ -389,12 +410,19 @@ export default function App() {
 
   const updateBody = useCallback(
     (note: Note, body: string) => {
-      const next = touchNote(note, { body, title: titleFromBody(body, note.title) });
+      const touched = touchNote(note, { body, title: titleFromBody(body, note.title) });
       const drafts = loadDraftState();
-      if (drafts.ids.includes(note.id) && (body !== note.body || !isUntouchedBlankDraft(next))) {
+      if (drafts.ids.includes(note.id) && (body !== note.body || !isUntouchedBlankDraft(touched))) {
         saveDraftState(markDraftTouched(drafts, note.id));
       }
+      const nextNotes = assignNoteSlugs(notesRef.current.map((item) => (item.id === touched.id ? touched : item)));
+      const next = nextNotes.find((item) => item.id === touched.id) ?? touched;
       persist(next);
+      if (nextNotes.some((item) => item.id !== next.id && item.slug !== notesRef.current.find((prev) => prev.id === item.id)?.slug)) {
+        notesRef.current = nextNotes;
+        setNotes(nextNotes);
+        void saveNotes(nextNotes);
+      }
     },
     [persist],
   );
@@ -405,7 +433,7 @@ export default function App() {
     if (folder) await persistFolders(ensureFolderPath(folders, folder));
     await persistNow([...remaining, created]);
     saveDraftState(registerDraft(loadDraftState(), created.id));
-    setSettings((s) => ({ ...s, viewMode: 'edit', selectedFolder: folder }));
+    setSettings((s) => ({ ...s, selectedFolder: folder }));
     openNote(created);
   }, [discardEmptyDrafts, folders, openNote, persistFolders, persistNow]);
 
@@ -443,9 +471,10 @@ export default function App() {
       applyRemote: async (result) => {
         applyingRemote.current = true;
         try {
-          setNotes(result.notes);
-          notesRef.current = result.notes;
-          await saveNotes(result.notes);
+          const remoteNotes = assignNoteSlugs(result.notes);
+          setNotes(remoteNotes);
+          notesRef.current = remoteNotes;
+          await saveNotes(remoteNotes);
           setFolders(result.folders);
           foldersRef.current = result.folders;
           await saveFolders(result.folders);
@@ -497,7 +526,7 @@ export default function App() {
         setFolderDialog(null);
         setDrawerOpen(false);
       }
-      if (isMod(e) && (e.key === '\\' || e.key.toLowerCase() === 'b')) {
+      if (isMod(e) && e.key === '\\') {
         e.preventDefault();
         if (window.innerWidth <= 860) setDrawerOpen((open) => !open);
         else setSettings((s) => ({ ...s, sidebarCollapsed: !s.sidebarCollapsed }));
@@ -511,17 +540,10 @@ export default function App() {
         e.preventDefault();
         setSwitcherOpen(true);
       }
-      if (isMod(e) && e.key.toLowerCase() === 'e' && current) {
-        e.preventDefault();
-        setSettings((s) => ({
-          ...s,
-          viewMode: s.viewMode === 'preview' ? 'edit' : 'preview',
-        }));
-      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [current]);
+  }, []);
 
   const showList = route.kind === 'home' || (!current && route.kind !== 'todos');
 
@@ -663,24 +685,7 @@ export default function App() {
               if (note) {
                 openNote(note);
                 window.setTimeout(() => {
-                  const marked = document.querySelector(`[data-line="${line}"]`);
-                  if (marked) {
-                    marked.scrollIntoView({ block: 'center' });
-                    return;
-                  }
-                  const editor = document.querySelector<HTMLTextAreaElement>('textarea.doc-editor');
-                  if (!editor) return;
-                  const offset = offsetForLine(editor.value, line);
-                  editor.focus();
-                  editor.setSelectionRange(offset, offset);
-                  const lineHeight = Number.parseFloat(window.getComputedStyle(editor).lineHeight) || 33;
-                  const top = editor.getBoundingClientRect().top + window.scrollY + line * lineHeight;
-                  window.scrollTo({ top: Math.max(0, top - window.innerHeight / 3), behavior: 'smooth' });
-                  const scroller = editor.closest('.main');
-                  if (scroller instanceof HTMLElement) {
-                    const localTop = editor.offsetTop + line * lineHeight;
-                    scroller.scrollTo({ top: Math.max(0, localTop - scroller.clientHeight / 3), behavior: 'smooth' });
-                  }
+                  document.querySelector(`[data-line="${line}"]`)?.scrollIntoView({ block: 'center' });
                 }, 50);
               }
             }}
@@ -697,13 +702,13 @@ export default function App() {
           <NoteView
             note={current}
             notes={notes}
-            mode={settings.viewMode}
             theme={settings.theme}
+            editorFontSize={clampEditorFontSize(settings.editorFontSize)}
             folded={folds[current.id] ?? []}
             globalFold={globalFold}
             backlinks={backlinks.get(current.id) ?? []}
-            onMode={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
             onTheme={(theme) => setSettings((s) => ({ ...s, theme }))}
+            onEditorFontSize={(editorFontSize) => setSettings((s) => ({ ...s, editorFontSize: clampEditorFontSize(editorFontSize) }))}
             folders={liveFolderPaths(folders)}
             sectionColors={settings.sectionColors}
             dictionary={dictionary.words}
@@ -722,8 +727,6 @@ export default function App() {
               void setMeta('folds', next);
             }}
             onCycleFold={() => setGlobalFold((level) => nextGlobalFold(level))}
-            onToggleTodo={(line) => updateBody(current, toggleTodoOnLine(current.body, line))}
-            onCycleTodo={(line) => updateBody(current, cycleHeadingTodo(current.body, line))}
             onWiki={(target) => void openOrCreate(target)}
             onTag={(value) => {
               setTag(null);
@@ -764,7 +767,6 @@ export default function App() {
             const created = createNote(title || 'Nueva nota', remaining, undefined, current?.folder ?? '');
             await persistNow([...remaining, created]);
             setCaptureOpen(false);
-            setSettings((s) => ({ ...s, viewMode: 'edit' }));
             openNote(created);
           }}
           onInbox={async (text) => {
@@ -813,7 +815,6 @@ export default function App() {
               const remaining = await discardEmptyDrafts();
               const created = createNote(item.query || 'Nueva nota', remaining, undefined, current?.folder ?? settings.selectedFolder);
               await persistNow([...remaining, created]);
-              setSettings((s) => ({ ...s, viewMode: 'edit' }));
               openNote(created);
             })();
           }}
@@ -854,6 +855,8 @@ export default function App() {
       {settingsOpen && (
         <SettingsModal
           cloudState={cloudState}
+          editorFontSize={clampEditorFontSize(settings.editorFontSize)}
+          onEditorFontSize={(editorFontSize) => setSettings((s) => ({ ...s, editorFontSize: clampEditorFontSize(editorFontSize) }))}
           dictionary={dictionary.words}
           onAddDictionaryWord={addPersonalDictionaryWord}
           onRemoveDictionaryWord={removePersonalDictionaryWord}
@@ -922,42 +925,36 @@ function NoteView(props: {
   sectionColors: Record<string, string>;
   dictionary: string[];
   onAddDictionaryWord: (word: string) => void;
-  mode: ViewMode;
   theme: Theme;
+  editorFontSize: number;
   folded: number[];
   globalFold: GlobalFold;
   backlinks: { fromId: string; fromTitle: string; snippet: string }[];
-  onMode: (mode: ViewMode) => void;
   onTheme: (theme: Theme) => void;
+  onEditorFontSize: (size: number) => void;
   onFolder: (folder: string) => void;
   onBack: () => void;
   onMenu: () => void;
   onBody: (body: string) => void;
   onToggleFold: (line: number) => void;
   onCycleFold: () => void;
-  onToggleTodo: (line: number) => void;
-  onCycleTodo: (line: number) => void;
   onWiki: (target: string) => void;
   onTag: (tag: string) => void;
   onOpenBacklink: (id: string) => void;
   onExport: () => void;
   onDelete: () => void;
 }) {
-  const { note, mode } = props;
-  const showEdit = mode === 'edit' || mode === 'split';
-  const showPreview = mode === 'preview' || mode === 'split';
-  const html = useMemo(
-    () => renderMarkdown(note.body, { notes: props.notes, foldedLines: props.folded, globalFold: props.globalFold }),
-    [note.body, props.notes, props.folded, props.globalFold],
-  );
+  const { note } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   const [spellcheckOpen, setSpellcheckOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const closeSpellcheck = useCallback(() => setSpellcheckOpen(false), []);
 
   useEffect(() => {
     setMenuOpen(false);
     setSpellcheckOpen(false);
+    setTutorialOpen(false);
   }, [note.id]);
 
   useEffect(() => {
@@ -1010,12 +1007,7 @@ function NoteView(props: {
           </label>
         </div>
         <div className="toolbar">
-          <div className="mode-switch" role="group" aria-label="Modo de la nota">
-            <button className={`pill ${mode === 'edit' ? 'active' : ''}`} onClick={() => props.onMode('edit')}>Editar</button>
-            <button className={`pill ${mode === 'preview' ? 'active' : ''}`} onClick={() => props.onMode('preview')}>Vista</button>
-            <button className={`pill desktop-only ${mode === 'split' ? 'active' : ''}`} onClick={() => props.onMode('split')}>Dividido</button>
-          </div>
-          <button className="text-btn desktop-only" onClick={props.onCycleFold} title="Cambiar plegado">
+          <button className="text-btn" onClick={props.onCycleFold} title="Cambiar plegado">
             {globalFoldLabel(props.globalFold)}
           </button>
           <div className="header-menu" ref={menuRef}>
@@ -1029,9 +1021,10 @@ function NoteView(props: {
             </button>
             {menuOpen && (
               <div className="row-menu header-menu-pop" style={{ position: 'absolute', top: 'calc(100% + 6px)', right: 0 }}>
-                <button className="mobile-only" onClick={() => { setMenuOpen(false); props.onCycleFold(); }}>
-                  {globalFoldLabel(props.globalFold)}
-                </button>
+                <div className="menu-font-size" onMouseDown={(event) => event.preventDefault()}>
+                  <FontSizeControl compact value={props.editorFontSize} onChange={props.onEditorFontSize} />
+                </div>
+                <button onClick={() => { setMenuOpen(false); setTutorialOpen(true); }}>Tutorial</button>
                 <button onClick={() => { setMenuOpen(false); setSpellcheckOpen(true); }}>Ortografía</button>
                 <button onClick={() => { setMenuOpen(false); props.onExport(); }}>Exportar</button>
                 <button className="mobile-only" onClick={() => { setMenuOpen(false); props.onTheme(props.theme === 'light' ? 'dark' : 'light'); }}>
@@ -1052,84 +1045,27 @@ function NoteView(props: {
           </div>
         </div>
       </header>
-      <div className={`workspace ${mode === 'split' ? 'split' : ''}`}>
-        {showEdit && (
-          <section className="pane">
-            <DocumentEditor
-              key={note.id}
-              body={note.body}
-              notes={props.notes}
-              sectionColors={props.sectionColors}
-              folded={props.folded}
-              globalFold={props.globalFold}
-              mode={mode}
-              onBody={props.onBody}
-              onToggleFold={props.onToggleFold}
-              onCycleFold={props.onCycleFold}
-            />
-          </section>
-        )}
-        {showPreview && (
-          <section className="pane">
-            <Preview
-              html={html}
-              onToggleFold={props.onToggleFold}
-              onToggleTodo={props.onToggleTodo}
-              onWiki={props.onWiki}
-              onTag={props.onTag}
-              onCycleFold={props.onCycleFold}
-            />
-            <Backlinks items={props.backlinks} onOpen={props.onOpenBacklink} />
-          </section>
-        )}
+      <div className="workspace">
+        <section className="pane">
+          <LiveEditor
+            key={note.id}
+            body={note.body}
+            notes={props.notes}
+            sectionColors={props.sectionColors}
+            folded={props.folded}
+            globalFold={props.globalFold}
+            onBody={props.onBody}
+            onToggleFold={props.onToggleFold}
+            onCycleFold={props.onCycleFold}
+            onWiki={props.onWiki}
+            onTag={props.onTag}
+          />
+          <Backlinks items={props.backlinks} onOpen={props.onOpenBacklink} />
+        </section>
       </div>
+      {tutorialOpen && <TutorialModal onClose={() => setTutorialOpen(false)} />}
     </>
   );
-}
-
-function Preview(props: {
-  html: string;
-  onToggleFold: (line: number) => void;
-  onToggleTodo: (line: number) => void;
-  onWiki: (target: string) => void;
-  onTag: (tag: string) => void;
-  onCycleFold: () => void;
-}) {
-  const ref = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const onClick = (e: MouseEvent) => {
-      const target = (e.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
-      if (!target) return;
-      const action = target.dataset.action;
-      if (action === 'toggle-fold') props.onToggleFold(Number(target.dataset.line));
-      if (action === 'toggle-todo') props.onToggleTodo(Number(target.dataset.line));
-      if (action === 'wikilink') {
-        e.preventDefault();
-        props.onWiki(target.dataset.target || '');
-      }
-      if (action === 'tag') {
-        e.preventDefault();
-        props.onTag(target.dataset.tag || '');
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Tab' && e.shiftKey) {
-        e.preventDefault();
-        props.onCycleFold();
-      }
-    };
-    el.addEventListener('click', onClick);
-    el.addEventListener('keydown', onKey);
-    return () => {
-      el.removeEventListener('click', onClick);
-      el.removeEventListener('keydown', onKey);
-    };
-  }, [props]);
-
-  return <div className="preview" lang="es" tabIndex={0} ref={ref} dangerouslySetInnerHTML={{ __html: props.html }} />;
 }
 
 function Backlinks(props: { items: { fromId: string; fromTitle: string; snippet: string }[]; onOpen: (id: string) => void }) {
@@ -1306,6 +1242,8 @@ function FolderModal(props: {
 
 function SettingsModal(props: {
   cloudState: FirebaseSyncState | null;
+  editorFontSize: number;
+  onEditorFontSize: (size: number) => void;
   dictionary: string[];
   onAddDictionaryWord: (word: string) => void;
   onRemoveDictionaryWord: (word: string) => void;
@@ -1378,6 +1316,11 @@ function SettingsModal(props: {
         )}
 
         {error ? <p className="hint cloud-error">{error}</p> : null}
+
+        <section className="font-size-settings">
+          <FontSizeControl value={props.editorFontSize} onChange={props.onEditorFontSize} />
+          <p className="settings-help">El tamaño se guarda en este dispositivo, así el escritorio y el iPhone pueden usar medidas distintas.</p>
+        </section>
 
         <section className="dictionary-settings">
           <h3>Diccionario personal</h3>

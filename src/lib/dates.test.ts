@@ -68,6 +68,7 @@ const settings: AppSettings = {
   pinnedNotes: ['inbox'],
   pinnedFolders: ['Trabajo'],
   pinnedCollapsed: false,
+  editorFontSize: 17,
 };
 
 describe('due dates', () => {
