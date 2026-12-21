@@ -1,0 +1,148 @@
+import type { SVGProps } from 'react';
+
+type IconProps = SVGProps<SVGSVGElement> & { size?: number };
+
+function Svg({ size = 18, children, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      {children}
+    </svg>
+  );
+}
+
+export function IconPanel(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" />
+      <path d="M9 4.5v15" />
+    </Svg>
+  );
+}
+
+export function IconPlus(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12 5v14M5 12h14" />
+    </Svg>
+  );
+}
+
+export function IconSearch(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="11" cy="11" r="6.2" />
+      <path d="M16 16.5 20 20.5" />
+    </Svg>
+  );
+}
+
+export function IconCapture(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5 7.5h9.5A2.5 2.5 0 0 1 17 10v8.5H7.5A2.5 2.5 0 0 1 5 16V7.5Z" />
+      <path d="M8 4.5h9.5A2.5 2.5 0 0 1 20 7v8.5" />
+    </Svg>
+  );
+}
+
+export function IconTodos(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M9 7h11M9 12h11M9 17h11" />
+      <path d="M4.5 7.2 5.6 8.3 7.6 6" />
+      <path d="M4.5 12.2 5.6 13.3 7.6 11" />
+      <path d="M4.8 17h2.4" />
+    </Svg>
+  );
+}
+
+export function IconSettings(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 3.8v2.1M12 18.1v2.1M4.9 6.5l1.5 1.5M17.6 16l1.5 1.5M3.8 12h2.1M18.1 12h2.1M4.9 17.5l1.5-1.5M17.6 8l1.5-1.5" />
+    </Svg>
+  );
+}
+
+export function IconSun(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="3.4" />
+      <path d="M12 3.5v1.8M12 18.7v1.8M4.6 4.6l1.3 1.3M18.1 18.1l1.3 1.3M3.5 12h1.8M18.7 12h1.8M4.6 19.4l1.3-1.3M18.1 5.9l1.3-1.3" />
+    </Svg>
+  );
+}
+
+export function IconMoon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M16.5 13.2A6.4 6.4 0 0 1 10.8 5 6.5 6.5 0 1 0 19 14.4a6.3 6.3 0 0 1-2.5-1.2Z" />
+    </Svg>
+  );
+}
+
+export function IconFolder(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3.8 7.2A1.7 1.7 0 0 1 5.5 5.5h4l1.6 1.8h7.4A1.7 1.7 0 0 1 20.2 9v8.3a1.7 1.7 0 0 1-1.7 1.7H5.5a1.7 1.7 0 0 1-1.7-1.7V7.2Z" />
+    </Svg>
+  );
+}
+
+export function IconFolderPlus(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3.8 7.2A1.7 1.7 0 0 1 5.5 5.5h4l1.6 1.8h7.4A1.7 1.7 0 0 1 20.2 9v8.3a1.7 1.7 0 0 1-1.7 1.7H5.5a1.7 1.7 0 0 1-1.7-1.7V7.2Z" />
+      <path d="M12 11v5M9.5 13.5h5" />
+    </Svg>
+  );
+}
+
+export function IconChevron(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M8 10.2 12 14l4-3.8" />
+    </Svg>
+  );
+}
+
+export function IconMore(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="6.5" cy="12" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="17.5" cy="12" r="1.1" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
+export function IconSync(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M20 12a8 8 0 0 1-13.5 5.8" />
+      <path d="M4 12A8 8 0 0 1 17.5 6.2" />
+      <path d="M17 3.8v3.6h-3.6" />
+      <path d="M7 20.2v-3.6h3.6" />
+    </Svg>
+  );
+}
+
+export function IconMenu(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5 7h14M5 12h14M5 17h14" />
+    </Svg>
+  );
+}

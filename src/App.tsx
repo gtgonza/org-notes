@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppSettings,
+  Folder,
   GithubSettings,
   GlobalFold,
   Note,
@@ -12,16 +13,18 @@ import type {
 import {
   getMeta,
   loadAppSettings,
+  loadFolders,
   loadGithubSettings,
   loadNotes,
   saveAppSettings,
+  saveFolders,
   saveGithubSettings,
   saveNote,
   saveNotes,
   setMeta,
 } from './lib/db';
-import { starterNotes } from './lib/starter';
-import { appendInboxEntry, createNote, findInbox, liveNotes, touchNote } from './lib/notes';
+import { starterFolders, starterNotes } from './lib/starter';
+import { appendInboxEntry, createNote, findInbox, findNoteByRoute, liveNotes, touchNote } from './lib/notes';
 import { collectAllTags, noteHasTag } from './lib/tags';
 import { searchNotes } from './lib/search';
 import { computeBacklinks } from './lib/backlinks';
@@ -33,6 +36,18 @@ import { renderMarkdown } from './lib/render';
 import { exportAllZip, exportNoteMarkdown } from './lib/export';
 import { runGithubSync, resolveConflictKeepLocal, resolveConflictKeepRemote } from './lib/sync';
 import { titleFromBody } from './lib/frontmatter';
+import {
+  createFolder,
+  deleteFolder,
+  ensureFolderPath,
+  ensureFoldersFromNotes,
+  folderIsEmpty,
+  moveNoteToFolder,
+  renameFolder,
+} from './lib/folders';
+import { folderName, liveFolderPaths } from './lib/folderUi';
+import { Sidebar } from './components/Sidebar';
+import { IconMenu } from './components/Icons';
 
 type Route = { kind: 'home' } | { kind: 'note'; slug: string } | { kind: 'todos' };
 
@@ -55,7 +70,11 @@ function isMod(e: KeyboardEvent) {
 
 export default function App() {
   const [notes, setNotes] = useState<Note[]>([]);
+  const [folders, setFolders] = useState<Folder[]>([]);
   const [ready, setReady] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [folderDialog, setFolderDialog] = useState<{ mode: 'create' | 'rename'; parent?: string; path?: string } | null>(null);
+  const [narrow, setNarrow] = useState(() => window.innerWidth <= 860);
   const [route, setRoute] = useState<Route>(parseRoute);
   const [settings, setSettings] = useState<AppSettings>(loadAppSettings);
   const [github, setGithub] = useState<GithubSettings>(loadGithubSettings);
@@ -73,13 +92,18 @@ export default function App() {
 
   const current = useMemo(() => {
     if (route.kind !== 'note') return null;
-    return notes.find((n) => !n.deleted && (n.slug === route.slug || n.id === route.slug)) ?? null;
+    return findNoteByRoute(notes, route.slug) ?? null;
   }, [notes, route]);
 
   const visibleNotes = useMemo(() => {
     const hits = searchNotes(notes, query);
     return hits.map((h) => h.note).filter((n) => (tag ? noteHasTag(n, tag) : true));
   }, [notes, query, tag]);
+
+  const listedNotes = useMemo(
+    () => liveNotes(notes).filter((n) => (tag ? noteHasTag(n, tag) : true)),
+    [notes, tag],
+  );
 
   const tags = useMemo(() => collectAllTags(notes), [notes]);
   const backlinks = useMemo(() => computeBacklinks(notes), [notes]);
@@ -92,6 +116,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const onResize = () => setNarrow(window.innerWidth <= 860);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
     document.documentElement.classList.toggle('dark', settings.theme === 'dark');
     saveAppSettings(settings);
   }, [settings]);
@@ -99,19 +129,25 @@ export default function App() {
   useEffect(() => {
     (async () => {
       let stored = await loadNotes();
+      let storedFolders = await loadFolders();
       const seeded = await getMeta<boolean>('seeded');
       if (!seeded && stored.filter((n) => !n.deleted).length === 0) {
         stored = starterNotes();
+        storedFolders = starterFolders();
         await saveNotes(stored);
+        await saveFolders(storedFolders);
         await setMeta('seeded', true);
       }
+      storedFolders = ensureFoldersFromNotes(storedFolders, stored);
+      await saveFolders(storedFolders);
       const savedFolds = (await getMeta<Record<string, number[]>>('folds')) ?? {};
       setNotes(stored);
+      setFolders(storedFolders);
       setFolds(savedFolds);
       setReady(true);
       if (!window.location.hash) {
         const last = stored.find((n) => n.id === settings.lastNoteId && !n.deleted);
-        if (last && window.innerWidth > 860) go({ kind: 'note', slug: last.slug });
+        if (last && window.innerWidth > 860) go({ kind: 'note', slug: last.id });
       }
     })().catch((err) => {
       console.error(err);
@@ -132,9 +168,15 @@ export default function App() {
     await saveNotes(nextNotes);
   }, []);
 
+  const persistFolders = useCallback(async (nextFolders: Folder[]) => {
+    setFolders(nextFolders);
+    await saveFolders(nextFolders);
+  }, []);
+
   const openNote = useCallback((note: Note) => {
-    setSettings((s) => ({ ...s, lastNoteId: note.id }));
-    go({ kind: 'note', slug: note.slug });
+    setSettings((s) => ({ ...s, lastNoteId: note.id, selectedFolder: note.folder }));
+    setDrawerOpen(false);
+    go({ kind: 'note', slug: note.id });
   }, []);
 
   const openOrCreate = useCallback(
@@ -145,12 +187,12 @@ export default function App() {
         if (note) openNote(note);
         return;
       }
-      const created = createNote(target, notes, `# ${target}\n\n`);
+      const created = createNote(target, notes, `# ${target}\n\n`, current?.folder ?? '');
       const next = [...notes, created];
       await persistNow(next);
       openNote(created);
     },
-    [notes, openNote, persistNow],
+    [current?.folder, notes, openNote, persistNow],
   );
 
   const updateBody = useCallback(
@@ -160,12 +202,20 @@ export default function App() {
     [persist],
   );
 
-  const createBlank = useCallback(async () => {
-    const created = createNote('Nueva nota', notes);
+  const createBlank = useCallback(async (folder = '') => {
+    const created = createNote('Nueva nota', notes, undefined, folder);
+    if (folder) await persistFolders(ensureFolderPath(folders, folder));
     await persistNow([...notes, created]);
-    setSettings((s) => ({ ...s, viewMode: 'edit' }));
+    setSettings((s) => ({ ...s, viewMode: 'edit', selectedFolder: folder }));
     openNote(created);
-  }, [notes, openNote, persistNow]);
+  }, [folders, notes, openNote, persistFolders, persistNow]);
+
+  const moveNote = useCallback(async (note: Note, folder: string) => {
+    const moved = moveNoteToFolder(note, folder, notes);
+    if (folder) await persistFolders(ensureFolderPath(folders, folder));
+    await persistNow(notes.map((item) => (item.id === note.id ? moved : item)));
+    setSettings((s) => ({ ...s, selectedFolder: folder }));
+  }, [folders, notes, persistFolders, persistNow]);
 
   const syncNow = useCallback(async () => {
     if (!github.repo || !github.token) {
@@ -182,6 +232,7 @@ export default function App() {
     try {
       const result = await runGithubSync({
         notes,
+        folders,
         repo: github.repo,
         branch: github.branch || 'main',
         token: github.token,
@@ -193,13 +244,14 @@ export default function App() {
         return;
       }
       await persistNow(result.notes);
+      await persistFolders(result.folders);
       setSyncStatus('ok');
       setSyncMessage(result.pulled || result.pushed ? 'Sincronizado' : 'Al día');
     } catch (err) {
       setSyncStatus('error');
       setSyncMessage(err instanceof Error ? err.message : 'Error al sincronizar');
     }
-  }, [github, notes, persistNow]);
+  }, [folders, github, notes, persistFolders, persistNow]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -207,6 +259,13 @@ export default function App() {
         setCaptureOpen(false);
         setSwitcherOpen(false);
         setSettingsOpen(false);
+        setFolderDialog(null);
+        setDrawerOpen(false);
+      }
+      if (isMod(e) && (e.key === '\\' || e.key.toLowerCase() === 'b')) {
+        e.preventDefault();
+        if (window.innerWidth <= 860) setDrawerOpen((open) => !open);
+        else setSettings((s) => ({ ...s, sidebarCollapsed: !s.sidebarCollapsed }));
       }
       if (isMod(e) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -242,55 +301,67 @@ export default function App() {
     return <div className="pane muted">Cargando notas…</div>;
   }
 
+  const sidebarCollapsed = settings.sidebarCollapsed && !narrow;
+
   return (
-    <div className={`app ${showList ? 'show-list' : ''}`}>
-      <aside className="sidebar">
-        <div className="brand">
-          <h1>Notas</h1>
-          <button className="text-btn" onClick={() => setSettings((s) => ({ ...s, theme: s.theme === 'light' ? 'dark' : 'light' }))}>
-            {settings.theme === 'light' ? 'Oscuro' : 'Claro'}
-          </button>
-        </div>
-        <input
-          className="search"
-          placeholder="Buscar"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <div className="nav-row">
-          <button className="pill" onClick={() => go({ kind: 'todos' })}>
-            Pendientes {todos.length ? `(${todos.length})` : ''}
-          </button>
-          <button className="pill" onClick={() => void createBlank()}>Nueva</button>
-          <button className="pill" onClick={() => setCaptureOpen(true)}>Captura</button>
-        </div>
-        {tags.length > 0 && (
-          <div className="tag-row">
-            {tags.map((item) => (
-              <button key={item} className={`pill ${tag === item ? 'active' : ''}`} onClick={() => setTag(tag === item ? null : item)}>
-                #{item}
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="note-list">
-          {visibleNotes.map((note) => (
-            <button
-              key={note.id}
-              className={`note-item ${current?.id === note.id ? 'active' : ''}`}
-              onClick={() => openNote(note)}
-            >
-              <strong>{note.title}</strong>
-              <span>{new Date(note.updated).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })}</span>
-            </button>
-          ))}
-        </div>
-        <div className="nav-row">
-          <button className="text-btn" onClick={() => setSettingsOpen(true)}>Ajustes</button>
-          <button className="text-btn" onClick={() => void syncNow()}>Sincronizar</button>
-          <span className="sync-status">{syncLabel(syncStatus, syncMessage)}</span>
-        </div>
-      </aside>
+    <div className={`app ${showList ? 'show-list' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${drawerOpen ? 'drawer-open' : ''}`}>
+      {drawerOpen && <button className="drawer-backdrop" aria-label="Cerrar barra lateral" onClick={() => setDrawerOpen(false)} />}
+      <Sidebar
+        notes={notes}
+        listedNotes={listedNotes}
+        folders={folders}
+        visibleNotes={visibleNotes}
+        currentId={current?.id ?? null}
+        query={query}
+        tag={tag}
+        tags={tags}
+        todoCount={todos.length}
+        theme={settings.theme}
+        collapsed={sidebarCollapsed}
+        collapsedFolders={settings.collapsedFolders}
+        selectedFolder={settings.selectedFolder}
+        syncStatus={syncStatus}
+        syncMessage={syncMessage}
+        onQuery={setQuery}
+        onTag={setTag}
+        onOpenNote={openNote}
+        onSelectFolder={(folder) => setSettings((s) => ({ ...s, selectedFolder: folder }))}
+        onCreateNote={(folder) => void createBlank(folder ?? settings.selectedFolder)}
+        onCreateFolder={(parent) => setFolderDialog({ mode: 'create', parent })}
+        onRenameFolder={(path) => setFolderDialog({ mode: 'rename', path })}
+        onDeleteFolder={(path) => {
+          const empty = folderIsEmpty(folders, notes, path);
+          const message = empty
+            ? `¿Eliminar la sección “${folderName(path)}”?`
+            : `La sección “${folderName(path)}” tiene notas. Se moverán a Sin sección y no se perderá ninguna. ¿Continuar?`;
+          if (!confirm(message)) return;
+          const next = deleteFolder(folders, notes, path, 'root');
+          void persistFolders(next.folders);
+          void persistNow(next.notes);
+        }}
+        onMoveNote={(note, folder) => void moveNote(note, folder)}
+        onToggleFolder={(path) => {
+          setSettings((s) => ({
+            ...s,
+            collapsedFolders: s.collapsedFolders.includes(path)
+              ? s.collapsedFolders.filter((item) => item !== path)
+              : [...s.collapsedFolders, path],
+          }));
+        }}
+        onToggleCollapsed={() => {
+          if (window.innerWidth <= 860) setDrawerOpen((open) => !open);
+          else setSettings((s) => ({ ...s, sidebarCollapsed: !s.sidebarCollapsed }));
+        }}
+        onCapture={() => setCaptureOpen(true)}
+        onSearch={() => setSwitcherOpen(true)}
+        onTodos={() => {
+          setDrawerOpen(false);
+          go({ kind: 'todos' });
+        }}
+        onTheme={() => setSettings((s) => ({ ...s, theme: s.theme === 'light' ? 'dark' : 'light' }))}
+        onSettings={() => setSettingsOpen(true)}
+        onSync={() => void syncNow()}
+      />
 
       <main className="main">
         {route.kind === 'todos' ? (
@@ -322,7 +393,10 @@ export default function App() {
             backlinks={backlinks.get(current.id) ?? []}
             onMode={(viewMode) => setSettings((s) => ({ ...s, viewMode }))}
             onTheme={(theme) => setSettings((s) => ({ ...s, theme }))}
+            folders={liveFolderPaths(folders)}
+            onFolder={(folder) => void moveNote(current, folder)}
             onBack={() => go({ kind: 'home' })}
+            onMenu={() => setDrawerOpen(true)}
             onBody={(body) => updateBody(current, body)}
             onToggleFold={(line) => {
               const next = { ...folds, [current.id]: toggleFoldedLine(folds[current.id] ?? [], line) };
@@ -363,7 +437,7 @@ export default function App() {
         <CaptureModal
           onClose={() => setCaptureOpen(false)}
           onCreate={async (title) => {
-            const created = createNote(title || 'Nueva nota', notes);
+            const created = createNote(title || 'Nueva nota', notes, undefined, current?.folder ?? '');
             await persistNow([...notes, created]);
             setCaptureOpen(false);
             setSettings((s) => ({ ...s, viewMode: 'edit' }));
@@ -409,6 +483,27 @@ export default function App() {
         />
       )}
 
+      {folderDialog && (
+        <FolderModal
+          mode={folderDialog.mode}
+          initial={folderDialog.mode === 'rename' && folderDialog.path ? folderName(folderDialog.path) : ''}
+          parent={folderDialog.parent}
+          onClose={() => setFolderDialog(null)}
+          onSave={async (name) => {
+            if (folderDialog.mode === 'create') {
+              const created = createFolder(name, folders, folderDialog.parent ?? '');
+              await persistFolders([...folders, created]);
+              setSettings((s) => ({ ...s, selectedFolder: created.path }));
+            } else if (folderDialog.path) {
+              const next = renameFolder(folders, notes, folderDialog.path, name);
+              await persistFolders(next.folders);
+              await persistNow(next.notes);
+            }
+            setFolderDialog(null);
+          }}
+        />
+      )}
+
       {conflicts.length > 0 && (
         <ConflictModal
           conflicts={conflicts}
@@ -429,7 +524,7 @@ export default function App() {
           onKeepBoth={async (conflict) => {
             const note = notes.find((n) => n.id === conflict.noteId);
             if (!note) return;
-            const copy = createNote(`${note.title} (local)`, notes, note.body);
+            const copy = createNote(`${note.title} (local)`, notes, note.body, note.folder);
             const resolved = resolveConflictKeepRemote(note, conflict);
             await persistNow([...notes.map((n) => (n.id === note.id ? resolved : n)), copy]);
             setConflicts((list) => list.filter((c) => c.noteId !== conflict.noteId));
@@ -440,16 +535,10 @@ export default function App() {
   );
 }
 
-function syncLabel(status: SyncStatus, message: string) {
-  if (message) return message;
-  if (status === 'ok') return 'Al día';
-  if (status === 'offline') return 'Sin conexión';
-  return '';
-}
-
 function NoteView(props: {
   note: Note;
   notes: Note[];
+  folders: string[];
   mode: ViewMode;
   theme: Theme;
   folded: number[];
@@ -457,7 +546,9 @@ function NoteView(props: {
   backlinks: { fromId: string; fromTitle: string; snippet: string }[];
   onMode: (mode: ViewMode) => void;
   onTheme: (theme: Theme) => void;
+  onFolder: (folder: string) => void;
   onBack: () => void;
+  onMenu: () => void;
   onBody: (body: string) => void;
   onToggleFold: (line: number) => void;
   onCycleFold: () => void;
@@ -481,8 +572,22 @@ function NoteView(props: {
     <>
       <header className="topbar">
         <div>
-          <button className="text-btn mobile-only" onClick={props.onBack}>← Notas</button>
-          <h2>{note.title}</h2>
+          <div className="note-heading-row">
+            <button className="icon-btn quiet mobile-only" onClick={props.onMenu} aria-label="Abrir barra lateral" title="Notas">
+              <IconMenu size={18} />
+            </button>
+            <button className="text-btn mobile-only" onClick={props.onBack}>← Notas</button>
+            <h2>{note.title}</h2>
+          </div>
+          <label className="folder-picker">
+            <span className="muted">Sección</span>
+            <select value={note.folder} onChange={(e) => props.onFolder(e.target.value)}>
+              <option value="">Sin sección</option>
+              {props.folders.map((folder) => (
+                <option key={folder} value={folder}>{folder}</option>
+              ))}
+            </select>
+          </label>
         </div>
         <div className="toolbar">
           <div className="mode-row">
@@ -872,14 +977,51 @@ function SwitcherModal(props: { notes: Note[]; onClose: () => void; onPick: (not
   return (
     <div className="overlay" onClick={props.onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Ir a nota</h3>
-        <input className="search" autoFocus placeholder="Título, etiqueta, encabezado o texto" value={q} onChange={(e) => setQ(e.target.value)} />
+        <h3>Buscar</h3>
+        <input className="search" autoFocus placeholder="Título, carpeta, etiqueta, encabezado o texto" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="suggest">
-          {hits.slice(0, 12).map((hit) => (
+          {hits.length === 0 && <p className="muted">Sin resultados</p>}
+          {hits.slice(0, 16).map((hit) => (
             <button key={hit.note.id} onClick={() => props.onPick(hit.note)}>
-              {hit.note.title} {hit.reason ? <span className="muted">· {hit.reason}</span> : null}
+              {hit.note.title}
+              {hit.note.folder ? <span className="muted"> · {hit.note.folder}</span> : null}
+              {hit.reason ? <span className="muted"> · {hit.reason}</span> : null}
             </button>
           ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FolderModal(props: {
+  mode: 'create' | 'rename';
+  initial: string;
+  parent?: string;
+  onClose: () => void;
+  onSave: (name: string) => void;
+}) {
+  const [name, setName] = useState(props.initial);
+  return (
+    <div className="overlay" onClick={props.onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <h3>{props.mode === 'rename' ? 'Renombrar sección' : 'Nueva sección'}</h3>
+        {props.parent ? <p className="hint">Subsección de {props.parent}</p> : null}
+        <input
+          className="field"
+          autoFocus
+          placeholder="Trabajo, Estudio, Personal…"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && name.trim()) props.onSave(name.trim());
+          }}
+        />
+        <div className="modal-actions">
+          <button className="text-btn" onClick={props.onClose}>Cancelar</button>
+          <button className="primary" onClick={() => name.trim() && props.onSave(name.trim())}>
+            Guardar
+          </button>
         </div>
       </div>
     </div>

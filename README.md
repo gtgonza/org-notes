@@ -32,13 +32,16 @@ La app pública no guarda tus notas. Para copiarlas a GitHub:
 
 El token se queda en `localStorage` de este dispositivo y solo se envía a `api.github.com`. Si hay cambios locales y remotos a la vez, la app pide qué versión conservar.
 
-También puedes exportar una nota en `.md` o todas en un `.zip`.
+También puedes exportar una nota en `.md` o todas en un `.zip`. El `.zip` conserva la estructura de carpetas.
 
 ## Atajos
 
 - `Cmd/Ctrl+K` captura rápida
 - `Cmd/Ctrl+P` buscar o saltar a una nota
+- `Cmd/Ctrl+\` o `Cmd/Ctrl+B` contraer o expandir la barra lateral
 - `Cmd/Ctrl+Enter` TODO / DONE
 - `Tab` pliega un encabezado
 - `Shift+Tab` cicla Panorama → Contenido → Todo
 - `Cmd/Ctrl+E` Editar / Vista
+
+En el escritorio, la barra lateral se puede contraer a una columna estrecha de iconos. Las notas se agrupan en secciones, al estilo de un cuaderno: eliges una sección y ves sus páginas. Al sincronizar con GitHub, cada sección es un directorio real del repositorio.
