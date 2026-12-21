@@ -39,7 +39,7 @@ export function uniqueFolderPath(desired: string, taken: Iterable<string>): stri
 }
 
 export function createFolder(name: string, existing: Folder[], parent = ''): Folder {
-  const segment = sanitizeFolderSegment(name) || 'Carpeta';
+  const segment = sanitizeFolderSegment(name) || 'Sección';
   const taken = existing.filter((folder) => !folder.deleted).map((folder) => folder.path);
   const path = uniqueFolderPath(joinFolder(parent, segment), taken);
   const stamp = nowIso();

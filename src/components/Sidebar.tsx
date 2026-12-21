@@ -52,6 +52,7 @@ export interface SidebarProps {
   onMoveNote: (note: Note, folder: string) => void;
   onToggleFolder: (path: string) => void;
   onToggleCollapsed: () => void;
+  onCloseDrawer?: () => void;
   onCapture: () => void;
   onSearch: () => void;
   onTodos: () => void;
@@ -113,6 +114,9 @@ function SidebarExpanded(props: SidebarProps) {
           <button className="icon-btn quiet desktop-only" title="Contraer barra lateral" aria-label="Contraer barra lateral" onClick={props.onToggleCollapsed}>
             <IconPanel size={16} />
           </button>
+          {props.onCloseDrawer && (
+            <button className="text-btn mobile-only" onClick={props.onCloseDrawer}>Cerrar</button>
+          )}
         </div>
       </div>
 

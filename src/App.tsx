@@ -352,6 +352,7 @@ export default function App() {
           if (window.innerWidth <= 860) setDrawerOpen((open) => !open);
           else setSettings((s) => ({ ...s, sidebarCollapsed: !s.sidebarCollapsed }));
         }}
+        onCloseDrawer={drawerOpen ? () => setDrawerOpen(false) : undefined}
         onCapture={() => setCaptureOpen(true)}
         onSearch={() => setSwitcherOpen(true)}
         onTodos={() => {
@@ -978,7 +979,7 @@ function SwitcherModal(props: { notes: Note[]; onClose: () => void; onPick: (not
     <div className="overlay" onClick={props.onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h3>Buscar</h3>
-        <input className="search" autoFocus placeholder="Título, carpeta, etiqueta, encabezado o texto" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="search" autoFocus placeholder="Título, sección, etiqueta, encabezado o texto" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="suggest">
           {hits.length === 0 && <p className="muted">Sin resultados</p>}
           {hits.slice(0, 16).map((hit) => (

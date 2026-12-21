@@ -125,7 +125,7 @@ describe('folder-aware search and export', () => {
     expect(searchNotes(notes, 'estimador')[0].reason).toBe('Encabezado');
     expect(searchNotes(notes, 'econometria')[0].reason).toBe('Etiqueta');
     expect(searchNotes(notes, 'trabajo')[0].note.folder).toBe('Trabajo');
-    expect(searchNotes(notes, 'trabajo')[0].reason).toBe('Carpeta');
+    expect(searchNotes(notes, 'trabajo')[0].reason).toBe('Sección');
     expect(searchNotes(notes, 'contrato')[0].note.id).toBe('tarifas');
     expect(searchNotes(notes, 'proyeccion')[0].reason).toBe('Texto');
   });

@@ -288,7 +288,7 @@ export async function putGitkeep(
   sha: string | null,
 ): Promise<string> {
   const path = gitkeepPath(folder);
-  return putRemoteFile(repo, branch, token, path, '\n', sha, `Conservar carpeta ${folder}`);
+  return putRemoteFile(repo, branch, token, path, '\n', sha, `Conservar sección ${folder}`);
 }
 
 async function errorMessage(res: Response): Promise<string> {

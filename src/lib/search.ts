@@ -52,10 +52,10 @@ export function searchNotes(notes: Note[], query: string): SearchHit[] {
     }
     if (folder && (folder === q || folder.includes(q) || folder.split('/').some((part) => part.includes(q)))) {
       score += 25;
-      reason = reason || 'Carpeta';
+      reason = reason || 'Sección';
     } else if (path.includes(q)) {
       score += 20;
-      reason = reason || 'Carpeta';
+      reason = reason || 'Sección';
     }
     if (body.includes(q)) {
       score += 10;
