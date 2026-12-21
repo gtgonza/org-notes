@@ -21,16 +21,29 @@ Las notas se guardan en este navegador. No hace falta configurar nada para empez
 
 El flujo está en `.github/workflows/deploy.yml`.
 
-## Sincronizar con un repositorio privado
+## Sincronizar en la nube con Firebase
 
-La app pública no guarda tus notas. Para copiarlas a GitHub:
+Las notas viven primero en este navegador. Para sincronizarlas al instante entre Windows, Mac y iPhone:
 
-1. Crea un repositorio **privado** distinto, por ejemplo `notas-privadas`.
-2. Crea un token fine-grained limitado a ese repositorio, con permiso **Contents: Read and write**.
-3. En la app, abre **Ajustes**, indica `owner/repo`, la rama (`main`) y el token.
-4. Deja activada **Sincronización automática** y pulsa **Guardar**. También puedes usar **Sincronizar ahora**.
+1. Crea un proyecto en [Firebase Console](https://console.firebase.google.com/), activa **Authentication → Google** y **Cloud Firestore**.
+2. En Authentication, añade el dominio de la app (`localhost`, `gtgonza.github.io`, etc.).
+3. Publica reglas que limiten cada documento al usuario autenticado:
 
-El token se queda en `localStorage` de este dispositivo y solo se envía a `api.github.com`. Con la sincronización automática, la app baja cambios al abrir, al volver a la pestaña y cada pocos minutos, y sube tus ediciones tras una breve pausa. Varios archivos se guardan en un único commit. Los colores de sección, Destacadas y carpetas vacías viajan en `.org-notes.json`. Si la misma nota cambió en dos dispositivos, la app pide qué versión conservar.
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}
+```
+
+4. Copia el `firebaseConfig` público de la app web. Puedes pegarlo en `DEFAULT_FIREBASE_CONFIG` (`src/lib/firebaseConfig.ts`), definirlo con `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` y `VITE_FIREBASE_APP_ID`, o guardarlo en **Ajustes → Configuración de Firebase**.
+5. En la app, abre **Ajustes** y pulsa **Iniciar sesión con Google**.
+
+La sincronización es offline-first: Firestore guarda una caché local, las ediciones se mezclan por documento con la marca `updated` y no aparecen diálogos de conflicto. Al entrar por primera vez se suben las notas y secciones que solo existían en este dispositivo. Las eliminaciones se propagan como `deleted: true`. El aviso de deshacer dura 5,5 segundos antes de confirmar el borrado en la nube.
 
 También puedes exportar una nota en `.md` o todas en un `.zip`. El `.zip` conserva la estructura de carpetas.
 
@@ -47,4 +60,4 @@ También puedes exportar una nota en `.md` o todas en un `.zip`. El `.zip` conse
 - `Enter` continúa viñetas, casillas y listas numeradas; en un ítem vacío, sale de la lista
 - `Cmd/Ctrl+E` Editar / Vista
 
-En el escritorio, la barra lateral se puede contraer a una columna estrecha de iconos. Las notas se agrupan en secciones, al estilo de un cuaderno: eliges una sección y ves sus páginas. Al sincronizar con GitHub, cada sección es un directorio real del repositorio.
+En el escritorio, la barra lateral se puede contraer a una columna estrecha de iconos. Las notas se agrupan en secciones, al estilo de un cuaderno: eliges una sección y ves sus páginas.

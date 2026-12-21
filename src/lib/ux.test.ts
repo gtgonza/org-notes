@@ -101,7 +101,7 @@ describe('nested collapsible sections', () => {
     expect(expandFolderPath(['Trabajo', 'Trabajo/ProyectoA', 'Estudio'], 'Trabajo/ProyectoA')).toEqual(['Estudio']);
   });
 
-  it('maps nested subsection notes to github folders and zip paths', () => {
+  it('maps nested subsection notes to zip paths', () => {
     const nested = note({
       id: 'plan',
       title: 'Plan',

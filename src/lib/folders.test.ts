@@ -9,11 +9,10 @@ import {
 } from './folders';
 import { zipEntriesForNotes } from './export';
 import { canCreateSubsection, sectionLabel, topLevelSections } from './folderUi';
-import { treeFromEntries } from './github';
 import { createNote } from './notes';
 import { encodeGithubPath, notePath, parseNotePath } from './paths';
 import { searchNotes } from './search';
-import { planSync } from './sync';
+import { mergeWorkspaceState } from './firestoreMerge';
 
 function note(partial: Partial<Note> & Pick<Note, 'id' | 'title' | 'body'>): Note {
   return {
@@ -33,7 +32,7 @@ function note(partial: Partial<Note> & Pick<Note, 'id' | 'title' | 'body'>): Not
 }
 
 describe('folder paths', () => {
-  it('maps notes to github subfolders and parses nested markdown paths', () => {
+  it('maps notes to nested folders and parses nested markdown paths', () => {
     expect(notePath({ slug: 'inbox', folder: '' })).toBe('inbox.md');
     expect(notePath({ slug: 'econometria', folder: 'Estudio' })).toBe('Estudio/econometria.md');
     expect(parseNotePath('Trabajo/tarifas.md')).toEqual({
@@ -44,21 +43,6 @@ describe('folder paths', () => {
     expect(encodeGithubPath('Estudio/Mínimos cuadrados.md')).toContain('Estudio/');
   });
 
-  it('lists nested markdown files from a recursive github tree', () => {
-    const tree = treeFromEntries([
-      { path: 'inbox.md', type: 'blob', sha: '1' },
-      { path: 'Estudio', type: 'tree', sha: '2' },
-      { path: 'Estudio/econometria.md', type: 'blob', sha: '3' },
-      { path: 'Estudio/.gitkeep', type: 'blob', sha: '4' },
-      { path: 'README.md', type: 'blob', sha: '5' },
-      { path: '.org-notes.json', type: 'blob', sha: '6' },
-    ]);
-    expect(tree.files.map((file) => file.path).sort()).toEqual(['Estudio/econometria.md', 'README.md', 'inbox.md']);
-    expect(tree.folders).toContain('Estudio');
-    expect(tree.gitkeeps[0]?.folder).toBe('Estudio');
-    expect(tree.metadataSha).toBe('6');
-    expect(tree.files.some((file) => file.path === '.org-notes.json')).toBe(false);
-  });
 });
 
 describe('folder organization', () => {
@@ -142,8 +126,8 @@ describe('folder-aware search and export', () => {
   });
 });
 
-describe('folder-aware sync planning', () => {
-  it('pulls nested remote notes and pushes a local folder move', () => {
+describe('folder-aware cloud merge', () => {
+  it('pulls nested remote notes and uploads a local folder move', () => {
     const local = [
       note({
         id: 'tarifas',
@@ -151,67 +135,48 @@ describe('folder-aware sync planning', () => {
         slug: 'tarifas',
         folder: 'Trabajo',
         body: '# Tarifas\n',
-        githubSha: 'abc',
-        lastSyncedPath: 'tarifas.md',
-        lastSyncedBody: '# Tarifas\n',
+        updated: '2026-01-04T00:00:00.000Z',
         dirty: true,
       }),
     ];
     const remote = [
       {
+        id: 'tarifas',
         slug: 'tarifas',
         folder: '',
-        path: 'tarifas.md',
-        sha: 'abc',
         title: 'Tarifas',
         body: '# Tarifas\n',
-        updated: null,
-        created: null,
+        created: '2026-01-01T00:00:00.000Z',
+        updated: '2026-01-02T00:00:00.000Z',
+        deleted: false,
       },
       {
+        id: 'econometria',
         slug: 'econometria',
         folder: 'Estudio',
-        path: 'Estudio/econometria.md',
-        sha: 'def',
         title: 'Econometría',
         body: '# Econometría\n',
-        updated: null,
-        created: null,
+        created: '2026-01-01T00:00:00.000Z',
+        updated: '2026-01-03T00:00:00.000Z',
+        deleted: false,
       },
     ];
-    const plan = planSync(local, remote);
-    expect(plan.pull.map((item) => item.path)).toEqual(['Estudio/econometria.md']);
-    expect(plan.push.map((item) => item.slug)).toEqual(['tarifas']);
-    expect(plan.conflicts).toHaveLength(0);
-  });
-
-  it('still syncs a flat repository of root markdown files', () => {
-    const local = [
-      note({
-        id: 'nueva',
-        title: 'Nueva',
-        body: '# Nueva\n',
-        githubSha: null,
-        lastSyncedBody: null,
-        lastSyncedTitle: null,
-        lastSyncedPath: null,
-        dirty: true,
-      }),
-    ];
-    const remote = [
+    const merged = mergeWorkspaceState(
+      local,
+      remote,
+      [],
+      [],
       {
-        slug: 'inbox',
-        folder: '',
-        path: 'inbox.md',
-        sha: 'abc',
-        title: 'Inbox',
-        body: '# Inbox\n',
-        updated: null,
-        created: null,
+        version: 1,
+        updated: '2026-01-01T00:00:00.000Z',
+        sectionColors: {},
+        pinnedNotes: [],
+        pinnedFolders: [],
+        emptyFolders: [],
       },
-    ];
-    const plan = planSync(local, remote);
-    expect(plan.pull.map((item) => item.slug)).toEqual(['inbox']);
-    expect(plan.push.map((item) => item.slug)).toEqual(['nueva']);
+      null,
+    );
+    expect(merged.notes.find((item) => item.id === 'econometria')?.folder).toBe('Estudio');
+    expect(merged.noteUploads.map((item) => item.id)).toEqual(['tarifas']);
   });
 });

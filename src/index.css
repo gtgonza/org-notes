@@ -1243,11 +1243,57 @@ button.mobile-only,
 
 .settings-form .field { margin-bottom: 0.35rem; }
 
-.conflict {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 0.7rem;
-  margin-top: 0.6rem;
+.cloud-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.55rem;
+  margin-top: 0.85rem;
+}
+
+.google-signin {
+  width: 100%;
+  min-height: 42px;
+}
+
+.cloud-account {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  margin: 0;
+}
+
+.cloud-account span,
+.cloud-status {
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.cloud-status.synced { color: var(--ok); }
+.cloud-status.offline { color: var(--muted); }
+.cloud-error { color: var(--danger); }
+
+.config-toggle {
+  margin-top: 1rem;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.config-toggle:hover { color: var(--ink); }
+
+.config-input {
+  min-height: 9.5rem;
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.config-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
 }
 
 .empty-main {

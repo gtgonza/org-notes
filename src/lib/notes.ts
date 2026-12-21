@@ -85,18 +85,8 @@ export function appendInboxEntry(inbox: Note, text: string, stamp = new Date()):
   return touchNote(inbox, { body });
 }
 
-export function serializeForSync(note: Note): { title: string; body: string; updated: string } {
-  return { title: note.title, body: note.body, updated: note.updated };
-}
-
 export function currentNotePath(note: Note): string {
   return notePath(note);
-}
-
-export function noteChangedSinceSync(note: Note): boolean {
-  if (note.lastSyncedBody == null) return note.dirty || !note.githubSha;
-  const pathChanged = (note.lastSyncedPath ?? '') !== currentNotePath(note);
-  return note.body !== note.lastSyncedBody || note.title !== note.lastSyncedTitle || pathChanged;
 }
 
 export function findNoteByRoute(notes: Note[], routeKey: string): Note | undefined {

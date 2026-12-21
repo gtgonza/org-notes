@@ -79,13 +79,6 @@ export interface SearchHit {
   reason: string;
 }
 
-export interface GithubSettings {
-  repo: string;
-  branch: string;
-  token: string;
-  autoSync: boolean;
-}
-
 export interface OrgNotesMetadata {
   version: 1;
   updated: string;
@@ -93,18 +86,6 @@ export interface OrgNotesMetadata {
   pinnedNotes: string[];
   pinnedFolders: string[];
   emptyFolders: string[];
-}
-
-export interface SyncConflict {
-  noteId: string;
-  slug: string;
-  title: string;
-  localBody: string;
-  remoteBody: string;
-  remoteSha: string | null;
-  remoteDeleted: boolean;
-  remotePath: string | null;
-  remoteFolder: string | null;
 }
 
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'conflict' | 'error';
