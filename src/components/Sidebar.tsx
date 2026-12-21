@@ -90,28 +90,28 @@ function SidebarRail(props: SidebarProps) {
   return (
     <aside className="sidebar rail" aria-label="Barra lateral">
       <button className="rail-btn" title={`Expandir barra lateral (${MOD}\\)`} aria-label="Expandir barra lateral" onClick={props.onToggleCollapsed}>
-        <IconPanel size={16} />
+        <IconPanel size={19} />
       </button>
       <button className="rail-btn" title="Nueva nota" aria-label="Nueva nota" onClick={() => props.onCreateNote(props.selectedFolder)}>
-        <IconPlus size={16} />
+        <IconPlus size={19} />
       </button>
       <button className="rail-btn" title={`Buscar (${MOD}P)`} aria-label="Buscar" onClick={props.onSearch}>
-        <IconSearch size={16} />
+        <IconSearch size={19} />
       </button>
       <button className="rail-btn" title={`Captura rápida (${MOD}K)`} aria-label="Captura rápida" onClick={props.onCapture}>
-        <IconCapture size={16} />
+        <IconCapture size={19} />
       </button>
       <button className="rail-btn" title="Pendientes" aria-label="Pendientes" onClick={props.onTodos}>
-        <IconTodos size={16} />
+        <IconTodos size={19} />
         {props.todoCount > 0 && <span className="rail-dot">{props.todoCount > 9 ? '9+' : props.todoCount}</span>}
       </button>
       <div className="rail-spacer" />
       <div className="rail-rule" aria-hidden="true" />
       <button className="rail-btn" title={props.theme === 'light' ? 'Oscuro' : 'Claro'} aria-label={props.theme === 'light' ? 'Oscuro' : 'Claro'} onClick={props.onTheme}>
-        {props.theme === 'light' ? <IconMoon size={16} /> : <IconSun size={16} />}
+        {props.theme === 'light' ? <IconMoon size={19} /> : <IconSun size={19} />}
       </button>
       <button className="rail-btn" title="Ajustes" aria-label="Ajustes" onClick={props.onSettings}>
-        <IconSettings size={16} />
+        <IconSettings size={19} />
       </button>
     </aside>
   );
@@ -138,21 +138,21 @@ function SidebarExpanded(props: SidebarProps) {
         <h1>Notas</h1>
         <div className="brand-actions">
           <button className="icon-btn quiet" title={props.theme === 'light' ? 'Oscuro' : 'Claro'} onClick={props.onTheme}>
-            {props.theme === 'light' ? <IconMoon size={16} /> : <IconSun size={16} />}
+            {props.theme === 'light' ? <IconMoon size={19} /> : <IconSun size={19} />}
           </button>
           <button className="icon-btn quiet desktop-only" title={`Contraer barra lateral (${MOD}\\)`} aria-label="Contraer barra lateral" onClick={props.onToggleCollapsed}>
-            <IconPanel size={16} />
+            <IconPanel size={19} />
           </button>
           {props.drawerOpen && (
             <button className="mobile-only drawer-close" onClick={props.onCloseDrawer} aria-label="Cerrar barra lateral" title="Cerrar">
-              <IconClose size={16} />
+              <IconClose size={19} />
             </button>
           )}
         </div>
       </div>
 
       <div className="search-wrap">
-        <IconSearch size={16} />
+        <IconSearch size={19} />
         <input
           className="search"
           placeholder="Buscar notas…"
@@ -165,16 +165,16 @@ function SidebarExpanded(props: SidebarProps) {
 
       <div className="action-stack">
         <button className="side-action" onClick={props.onTodos} title="Pendientes">
-          <IconTodos size={16} />
+          <IconTodos size={19} />
           <span>Pendientes</span>
           {props.todoCount > 0 && <em>{props.todoCount}</em>}
         </button>
         <button className="side-action" onClick={() => props.onCreateNote(selected)} title="Nueva nota">
-          <IconPlus size={16} />
+          <IconPlus size={19} />
           <span>Nueva nota</span>
         </button>
         <button className="side-action" onClick={props.onCapture} title={`Captura rápida (${MOD}K)`}>
-          <IconCapture size={16} />
+          <IconCapture size={19} />
           <span>Captura rápida</span>
         </button>
       </div>
@@ -186,7 +186,7 @@ function SidebarExpanded(props: SidebarProps) {
             onClick={props.onTogglePinnedCollapsed}
             aria-expanded={!props.pinnedCollapsed}
           >
-            <IconChevron size={14} className={`section-chevron ${props.pinnedCollapsed ? 'closed' : 'open'}`} />
+            <IconChevron size={16} className={`section-chevron ${props.pinnedCollapsed ? 'closed' : 'open'}`} />
             <span className="group-label">Destacadas</span>
           </button>
           {!props.pinnedCollapsed && (
@@ -208,7 +208,7 @@ function SidebarExpanded(props: SidebarProps) {
                   className={`pinned-item ${props.currentId === note.id ? 'active' : ''}`}
                   onClick={() => props.onOpenNote(note)}
                 >
-                  <IconStar size={13} />
+                  <IconStar size={15} />
                   <span>{note.title}</span>
                 </button>
               ))}
@@ -222,7 +222,7 @@ function SidebarExpanded(props: SidebarProps) {
           <div className="folder-toolbar">
             <span className="group-label">Secciones</span>
             <button className="text-btn folder-add" onClick={() => props.onCreateFolder()} title="Nueva sección">
-              <IconFolderPlus size={16} />
+              <IconFolderPlus size={19} />
               Sección
             </button>
           </div>
@@ -283,7 +283,7 @@ function SidebarExpanded(props: SidebarProps) {
             <span className="group-label">{filtering ? 'Resultados' : sectionLabel(selected)}</span>
             {!filtering && (
               <button className="text-btn folder-add" onClick={() => props.onCreateNote(selected)} title="Nueva nota en esta sección">
-                <IconPlus size={16} />
+                <IconPlus size={19} />
                 Nota
               </button>
             )}
@@ -313,11 +313,11 @@ function SidebarExpanded(props: SidebarProps) {
 
       <div className="sidebar-foot">
         <button className="side-action" onClick={props.onSettings} title="Ajustes">
-          <IconSettings size={16} />
+          <IconSettings size={19} />
           <span>Ajustes</span>
         </button>
         <button className="side-action" onClick={props.onSync} title="Sincronizar">
-          <IconSync size={16} />
+          <IconSync size={19} />
           <span>Sincronizar</span>
           {syncLabel(props.syncStatus, props.syncMessage) ? <em>{syncLabel(props.syncStatus, props.syncMessage)}</em> : null}
         </button>
@@ -428,26 +428,26 @@ function SectionRow(props: {
         aria-expanded={!props.collapsed}
         onClick={props.onToggle}
       >
-        <IconChevron size={14} className={`section-chevron ${props.collapsed ? 'closed' : 'open'}`} />
+        <IconChevron size={16} className={`section-chevron ${props.collapsed ? 'closed' : 'open'}`} />
       </button>
       <button className="section-toggle" onClick={props.onSelect}>
         <span className="section-dot" />
         <strong>{props.label}</strong>
-        {props.pinned && <IconStar size={12} />}
+        {props.pinned && <IconStar size={15} />}
         <span className="folder-count">{props.count}</span>
       </button>
       <div className="folder-actions">
         <button className="icon-btn quiet" title="Nueva nota en esta sección" onClick={props.onCreateNote}>
-          <IconPlus size={16} />
+          <IconPlus size={19} />
         </button>
         <button className="icon-btn quiet" title="Más acciones" onClick={() => setMenuOpen((open) => !open)}>
-          <IconMore size={16} />
+          <IconMore size={19} />
         </button>
       </div>
       {menuOpen && (
         <RowMenu onClose={() => setMenuOpen(false)}>
           <button onClick={() => { setMenuOpen(false); props.onTogglePin(); }}>
-            <IconStar size={16} />
+            <IconStar size={19} />
             {props.pinned ? 'Quitar de destacadas' : 'Destacar'}
           </button>
           {props.onSetColor && (
@@ -472,14 +472,14 @@ function SectionRow(props: {
           )}
           {props.onCreateSubsection && (
             <button onClick={() => { setMenuOpen(false); props.onCreateSubsection?.(); }}>
-              <IconFolderPlus size={16} />
+              <IconFolderPlus size={19} />
               Nueva subsección
             </button>
           )}
           {props.onRename && <button onClick={() => { setMenuOpen(false); props.onRename?.(); }}>Renombrar</button>}
           {props.onDelete && (
             <button className="danger-item" onClick={() => { setMenuOpen(false); props.onDelete?.(); }}>
-              <IconTrash size={16} />
+              <IconTrash size={19} />
               Eliminar sección
             </button>
           )}
@@ -518,7 +518,7 @@ function NoteRow(props: {
     >
       <button className={`note-item ${props.active ? 'active' : ''}`} onClick={props.onOpen}>
         <strong>
-          {props.pinned && <IconStar size={12} />}
+          {props.pinned && <IconStar size={15} />}
           {props.note.title}
         </strong>
         <span>
@@ -527,16 +527,16 @@ function NoteRow(props: {
         </span>
       </button>
       <button className="icon-btn quiet note-more" title="Acciones de la nota" onClick={() => { setMenuOpen((open) => !open); setMoveOpen(false); setConfirmDelete(false); }}>
-        <IconMore size={16} />
+        <IconMore size={19} />
       </button>
       {menuOpen && (
         <RowMenu onClose={() => { setMenuOpen(false); setMoveOpen(false); setConfirmDelete(false); }}>
           <button onClick={() => { setMenuOpen(false); props.onTogglePin(); }}>
-            <IconStar size={16} />
+            <IconStar size={19} />
             {props.pinned ? 'Quitar de destacadas' : 'Destacar'}
           </button>
           <button onClick={() => setMoveOpen((open) => !open)}>
-            <IconMove size={16} />
+            <IconMove size={19} />
             Mover a…
           </button>
           {moveOpen && (
@@ -550,21 +550,21 @@ function NoteRow(props: {
             </div>
           )}
           <button onClick={() => { setMenuOpen(false); props.onDuplicate(); }}>
-            <IconCopy size={16} />
+            <IconCopy size={19} />
             Duplicar
           </button>
           <button onClick={() => { setMenuOpen(false); props.onExport(); }}>
-            <IconDownload size={16} />
+            <IconDownload size={19} />
             Exportar (.md)
           </button>
           {confirmDelete ? (
             <button className="danger-item" onClick={() => { setMenuOpen(false); props.onDelete(); }}>
-              <IconTrash size={16} />
+              <IconTrash size={19} />
               Confirmar eliminación
             </button>
           ) : (
             <button className="danger-item" onClick={() => setConfirmDelete(true)}>
-              <IconTrash size={16} />
+              <IconTrash size={19} />
               Eliminar
             </button>
           )}

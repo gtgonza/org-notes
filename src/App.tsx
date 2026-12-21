@@ -833,10 +833,10 @@ function NoteView(props: {
         <div className="topbar-copy">
           <div className="note-heading-row">
             <button className="icon-btn quiet mobile-only" onClick={props.onBack} aria-label="Volver a notas" title="Notas">
-              <IconChevron size={18} className="back-chevron" />
+              <IconChevron size={20} className="back-chevron" />
             </button>
             <button className="icon-btn quiet mobile-only" onClick={props.onMenu} aria-label="Abrir barra lateral" title="Barra lateral">
-              <IconMenu size={18} />
+              <IconMenu size={20} />
             </button>
             <h2>{note.title}</h2>
           </div>
@@ -866,7 +866,7 @@ function NoteView(props: {
               title="Más acciones"
               onClick={() => setMenuOpen((open) => !open)}
             >
-              <IconMore size={16} />
+              <IconMore size={19} />
             </button>
             {menuOpen && (
               <div className="row-menu header-menu-pop" style={{ position: 'absolute', top: 'calc(100% + 6px)', right: 0 }}>
@@ -932,7 +932,7 @@ function LineEditor(props: {
 }) {
   const lines = props.body.split('\n');
   const hidden = hiddenLineSet(props.body, props.folded, props.globalFold);
-  const headings = new Set(parseHeadings(props.body).map((h) => h.line));
+  const headings = new Map(parseHeadings(props.body).map((h) => [h.line, h.level]));
   const [active, setActive] = useState(0);
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1046,13 +1046,14 @@ function LineEditor(props: {
     <div className="lines">
       {lines.map((line, index) => {
         if (hidden.has(index)) return null;
-        const heading = headings.has(index);
+        const headingLevel = headings.get(index);
+        const heading = headingLevel != null;
         return (
-          <div key={index} className={`line ${heading ? 'heading' : ''}`}>
+          <div key={index} className={`line ${headingLevel != null ? `heading level-${Math.min(headingLevel, 3)}` : ''}`}>
             {heading ? (
               <button className="fold-btn" onClick={() => props.onToggleFold(index)} aria-label="Plegar sección">
                 <IconChevron
-                  size={14}
+                  size={18}
                   className={`section-chevron ${props.folded.includes(index) || props.globalFold !== 'all' ? 'closed' : 'open'}`}
                 />
               </button>
@@ -1168,7 +1169,7 @@ function Backlinks(props: { items: { fromId: string; fromTitle: string; snippet:
   return (
     <section className="backlinks">
       <button className="backlinks-toggle" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
-        <IconChevron size={14} className={`section-chevron ${open ? 'open' : 'closed'}`} />
+        <IconChevron size={16} className={`section-chevron ${open ? 'open' : 'closed'}`} />
         <h3>Enlaces entrantes · {props.items.length}</h3>
       </button>
       {open && props.items.map((item) => (
