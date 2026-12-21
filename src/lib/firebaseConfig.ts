@@ -9,20 +9,17 @@ export interface FirebaseConfig {
 }
 
 /**
- * Paste the public web `firebaseConfig` from the Firebase Console here when ready.
- * Leave this `null` to rely on `VITE_FIREBASE_*` env vars or a config saved in Ajustes.
- *
- * Example:
- * export const DEFAULT_FIREBASE_CONFIG: FirebaseConfig | null = {
- *   apiKey: '...',
- *   authDomain: 'your-app.firebaseapp.com',
- *   projectId: 'your-app',
- *   storageBucket: 'your-app.appspot.com',
- *   messagingSenderId: '...',
- *   appId: '1:...:web:...',
- * };
+ * Public web `firebaseConfig` from the Firebase Console.
+ * A config saved in Ajustes still overrides this built-in value.
  */
-export const DEFAULT_FIREBASE_CONFIG: FirebaseConfig | null = null;
+export const DEFAULT_FIREBASE_CONFIG: FirebaseConfig | null = {
+  apiKey: 'AIzaSyDDHiVXQTMzNIoiqhnzzyimS1YRIPwtrHw',
+  authDomain: 'org-notes-f3f07.firebaseapp.com',
+  projectId: 'org-notes-f3f07',
+  storageBucket: 'org-notes-f3f07.firebasestorage.app',
+  messagingSenderId: '225453881675',
+  appId: '1:225453881675:web:7047c79a33d6ef70a050ce',
+};
 
 export const FIREBASE_CONFIG_STORAGE_KEY = 'org-notes-firebase-config';
 

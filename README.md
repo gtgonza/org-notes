@@ -40,7 +40,7 @@ service cloud.firestore {
 }
 ```
 
-4. Copia el `firebaseConfig` público de la app web. Puedes pegarlo en `DEFAULT_FIREBASE_CONFIG` (`src/lib/firebaseConfig.ts`), definirlo con `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` y `VITE_FIREBASE_APP_ID`, o guardarlo en **Ajustes → Configuración de Firebase**.
+4. La app ya incluye el `firebaseConfig` público del proyecto `org-notes-f3f07` en `DEFAULT_FIREBASE_CONFIG`. También puedes definirlo con `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` y `VITE_FIREBASE_APP_ID`, o guardar otro en **Ajustes → Configuración de Firebase**.
 5. En la app, abre **Ajustes** y pulsa **Iniciar sesión con Google**.
 
 La sincronización es offline-first: Firestore guarda una caché local, las ediciones se mezclan por documento con la marca `updated` y no aparecen diálogos de conflicto. Al entrar por primera vez se suben las notas y secciones que solo existían en este dispositivo. Las eliminaciones se propagan como `deleted: true`. El aviso de deshacer dura 5,5 segundos antes de confirmar el borrado en la nube.
