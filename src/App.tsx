@@ -98,6 +98,13 @@ import { UndoToast } from './components/Toast';
 import { DocumentEditor } from './components/DocumentEditor';
 import { SpellcheckPanel } from './components/SpellcheckPanel';
 import { IconChevron, IconMenu, IconMore } from './components/Icons';
+import {
+  addDictionaryWord,
+  loadPersonalDictionary,
+  removeDictionaryWord,
+  savePersonalDictionary,
+  type PersonalDictionary,
+} from './lib/dictionary';
 
 type Route = { kind: 'home' } | { kind: 'note'; slug: string } | { kind: 'todos'; mode: PendientesMode };
 
@@ -128,6 +135,7 @@ export default function App() {
   const [narrow, setNarrow] = useState(() => window.innerWidth <= 860);
   const [route, setRoute] = useState<Route>(parseRoute);
   const [settings, setSettings] = useState<AppSettings>(loadAppSettings);
+  const [dictionary, setDictionary] = useState<PersonalDictionary>(loadPersonalDictionary);
   const [query, setQuery] = useState('');
   const [tag, setTag] = useState<string | null>(null);
   const [folds, setFolds] = useState<Record<string, number[]>>({});
@@ -145,6 +153,7 @@ export default function App() {
   const notesRef = useRef<Note[]>([]);
   const foldersRef = useRef<Folder[]>([]);
   const settingsRef = useRef<AppSettings>(settings);
+  const dictionaryRef = useRef<PersonalDictionary>(dictionary);
   const currentIdRef = useRef<string | null>(null);
   const engineRef = useRef<FirebaseSyncEngine | null>(null);
   const applyingRemote = useRef(false);
@@ -152,6 +161,7 @@ export default function App() {
   notesRef.current = notes;
   foldersRef.current = folders;
   settingsRef.current = settings;
+  dictionaryRef.current = dictionary;
 
   const current = useMemo(() => {
     if (route.kind !== 'note') return null;
@@ -242,6 +252,26 @@ export default function App() {
     if (applyingRemote.current) return;
     engineRef.current?.notifyStructuralChange();
   }, []);
+
+  const persistDictionary = useCallback((next: PersonalDictionary) => {
+    dictionaryRef.current = next;
+    setDictionary(next);
+    savePersonalDictionary(next);
+    if (applyingRemote.current) return;
+    engineRef.current?.notifyDictionaryChange();
+  }, []);
+
+  const addPersonalDictionaryWord = useCallback((word: string) => {
+    const words = addDictionaryWord(dictionaryRef.current.words, word);
+    if (words.join('\0') === dictionaryRef.current.words.join('\0')) return;
+    persistDictionary({ words, updated: nowIso() });
+  }, [persistDictionary]);
+
+  const removePersonalDictionaryWord = useCallback((word: string) => {
+    const words = removeDictionaryWord(dictionaryRef.current.words, word);
+    if (words.join('\0') === dictionaryRef.current.words.join('\0')) return;
+    persistDictionary({ words, updated: nowIso() });
+  }, [persistDictionary]);
 
   const bumpWorkspaceMetadata = useCallback(() => {
     const stamp = nowIso();
@@ -405,6 +435,7 @@ export default function App() {
             notesRef.current,
             metadataUpdatedRef.current,
           ),
+          dictionary: dictionaryRef.current,
           skipNoteIds,
           activeNoteId: currentIdRef.current,
         };
@@ -426,6 +457,9 @@ export default function App() {
             pinnedNotes: result.metadata.pinnedNotes,
             pinnedFolders: result.metadata.pinnedFolders,
           }));
+          dictionaryRef.current = result.dictionary;
+          setDictionary(result.dictionary);
+          savePersonalDictionary(result.dictionary);
         } finally {
           applyingRemote.current = false;
         }
@@ -672,6 +706,8 @@ export default function App() {
             onTheme={(theme) => setSettings((s) => ({ ...s, theme }))}
             folders={liveFolderPaths(folders)}
             sectionColors={settings.sectionColors}
+            dictionary={dictionary.words}
+            onAddDictionaryWord={addPersonalDictionaryWord}
             onFolder={(folder) => void moveNote(current, folder)}
             onBack={() => {
               void discardEmptyDrafts();
@@ -818,6 +854,9 @@ export default function App() {
       {settingsOpen && (
         <SettingsModal
           cloudState={cloudState}
+          dictionary={dictionary.words}
+          onAddDictionaryWord={addPersonalDictionaryWord}
+          onRemoveDictionaryWord={removePersonalDictionaryWord}
           onClose={() => setSettingsOpen(false)}
           onSignIn={async () => {
             await engineRef.current?.signInWithGoogle();
@@ -881,6 +920,8 @@ function NoteView(props: {
   notes: Note[];
   folders: string[];
   sectionColors: Record<string, string>;
+  dictionary: string[];
+  onAddDictionaryWord: (word: string) => void;
   mode: ViewMode;
   theme: Theme;
   folded: number[];
@@ -1002,7 +1043,9 @@ function NoteView(props: {
             <SpellcheckPanel
               key={note.id}
               body={note.body}
+              dictionary={props.dictionary}
               onBody={props.onBody}
+              onAddDictionaryWord={props.onAddDictionaryWord}
               open={spellcheckOpen}
               onClose={closeSpellcheck}
             />
@@ -1263,6 +1306,9 @@ function FolderModal(props: {
 
 function SettingsModal(props: {
   cloudState: FirebaseSyncState | null;
+  dictionary: string[];
+  onAddDictionaryWord: (word: string) => void;
+  onRemoveDictionaryWord: (word: string) => void;
   onClose: () => void;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -1281,6 +1327,7 @@ function SettingsModal(props: {
   const [error, setError] = useState('');
   const signedIn = Boolean(props.cloudState?.signedIn);
   const status = props.cloudState ? formatCloudStatus(props.cloudState, 'settings') : 'Conectar nube';
+  const [dictionaryDraft, setDictionaryDraft] = useState('');
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -1331,6 +1378,55 @@ function SettingsModal(props: {
         )}
 
         {error ? <p className="hint cloud-error">{error}</p> : null}
+
+        <section className="dictionary-settings">
+          <h3>Diccionario personal</h3>
+          <p className="settings-help">
+            Las palabras y siglas de esta lista no se marcan en Ortografía. Se guardan en este
+            dispositivo y se sincronizan con tu cuenta.
+          </p>
+          {props.dictionary.length > 0 ? (
+            <ul className="dictionary-pills">
+              {props.dictionary.map((word) => (
+                <li key={word} className="dictionary-pill">
+                  <span>{word}</span>
+                  <button
+                    type="button"
+                    className="dictionary-pill-remove"
+                    aria-label={`Quitar ${word} del diccionario`}
+                    onClick={() => props.onRemoveDictionaryWord(word)}
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="hint">Todavía no hay palabras guardadas.</p>
+          )}
+          <form
+            className="dictionary-add"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const word = dictionaryDraft.trim();
+              if (!word) return;
+              props.onAddDictionaryWord(word);
+              setDictionaryDraft('');
+            }}
+          >
+            <input
+              className="field"
+              value={dictionaryDraft}
+              onChange={(event) => setDictionaryDraft(event.target.value)}
+              placeholder="Agregar una palabra o sigla"
+              aria-label="Agregar una palabra o sigla"
+              maxLength={40}
+            />
+            <button className="text-btn" type="submit" disabled={!dictionaryDraft.trim()}>
+              Agregar
+            </button>
+          </form>
+        </section>
 
         <button
           className="config-toggle"

@@ -1,3 +1,8 @@
+import {
+  canAddDictionaryToken,
+  dictionaryHasWord,
+} from './dictionary';
+
 export interface SpellIssue {
   id: string;
   offset: number;
@@ -75,7 +80,44 @@ export function reindexSpellIssues(
     .map((issue) => (issue.offset >= end ? { ...issue, offset: issue.offset + delta } : issue));
 }
 
-export function issuesFromLanguageTool(text: string, payload: unknown): SpellIssue[] {
+export function flaggedSpellToken(text: string, offset: number, length: number): string {
+  if (!Number.isInteger(offset) || !Number.isInteger(length) || offset < 0 || length < 0) return '';
+  if (offset > text.length || offset + length > text.length) return '';
+  return text.slice(offset, offset + length).trim();
+}
+
+export function canAddSpellTokenToDictionary(token: string): boolean {
+  return canAddDictionaryToken(token);
+}
+
+export function issueMatchesDictionaryWord(
+  text: string,
+  issue: Pick<SpellIssue, 'offset' | 'length' | 'snippet'>,
+  word: string,
+): boolean {
+  const token = flaggedSpellToken(text, issue.offset, issue.length) || issue.snippet.trim();
+  if (!canAddSpellTokenToDictionary(token)) return false;
+  return dictionaryHasWord([word], token);
+}
+
+export function filterSpellIssuesByDictionary(
+  text: string,
+  issues: SpellIssue[],
+  dictionary: readonly string[],
+): SpellIssue[] {
+  if (!dictionary.length) return issues;
+  return issues.filter((issue) => {
+    const token = flaggedSpellToken(text, issue.offset, issue.length) || issue.snippet.trim();
+    if (!canAddSpellTokenToDictionary(token)) return true;
+    return !dictionaryHasWord(dictionary, token);
+  });
+}
+
+export function issuesFromLanguageTool(
+  text: string,
+  payload: unknown,
+  dictionary: readonly string[] = [],
+): SpellIssue[] {
   const mask = spellcheckMask(text);
   const matches = isRecord(payload) && Array.isArray(payload.matches) ? payload.matches : [];
   const issues: SpellIssue[] = [];
@@ -89,6 +131,7 @@ export function issuesFromLanguageTool(text: string, payload: unknown): SpellIss
     if (rangeIsMasked(mask, offset, length)) return;
     const snippet = text.slice(offset, offset + length);
     if (!snippet.trim()) return;
+    if (shouldSkipDictionaryMatch(text, offset, length, match, dictionary)) return;
     const replacements = Array.isArray(match.replacements)
       ? match.replacements
           .map((item) => (isRecord(item) && typeof item.value === 'string' ? item.value : ''))
@@ -114,6 +157,7 @@ export function issuesFromLanguageTool(text: string, payload: unknown): SpellIss
 export async function checkSpanishNote(
   text: string,
   fetchImpl: typeof fetch = fetch,
+  dictionary: readonly string[] = [],
 ): Promise<SpellIssue[]> {
   const masked = maskNoteForSpellcheck(text);
   const body = new URLSearchParams();
@@ -140,7 +184,32 @@ export async function checkSpanishNote(
     throw new Error(SPELLCHECK_ERROR);
   }
 
-  return issuesFromLanguageTool(text, payload);
+  return issuesFromLanguageTool(text, payload, dictionary);
+}
+
+function shouldSkipDictionaryMatch(
+  text: string,
+  offset: number,
+  length: number,
+  match: Record<string, unknown>,
+  dictionary: readonly string[],
+): boolean {
+  if (!dictionary.length) return false;
+  if (!isSpellingOrUnknownMatch(match)) return false;
+  const token = flaggedSpellToken(text, offset, length);
+  if (!canAddSpellTokenToDictionary(token)) return false;
+  return dictionaryHasWord(dictionary, token);
+}
+
+function isSpellingOrUnknownMatch(match: Record<string, unknown>): boolean {
+  const rule = isRecord(match.rule) ? match.rule : null;
+  if (!rule) return true;
+  const issueType = typeof rule.issueType === 'string' ? rule.issueType.toLowerCase() : '';
+  const ruleId = typeof rule.id === 'string' ? rule.id : '';
+  const category = isRecord(rule.category) && typeof rule.category.id === 'string' ? rule.category.id : '';
+  if (issueType === 'misspelling' || issueType === 'typographical' || issueType === 'unknownword') return true;
+  if (category === 'TYPOS' || category === 'CASING') return true;
+  return /MORFOLOGIK|SPELLER|HUNSPELL|TYPOS/i.test(ruleId);
 }
 
 function markFencedCode(text: string, mask: boolean[]) {

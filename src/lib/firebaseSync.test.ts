@@ -33,6 +33,7 @@ const fake = vi.hoisted(() => {
   const notes = new Map<string, FakeDoc>();
   const folders = new Map<string, FakeDoc>();
   let workspace: DocData | null = null;
+  let dictionary: DocData | null = null;
   const listeners: SnapshotListener[] = [];
   const apps: Array<{ name: string }> = [];
   let authCallback: ((user: { uid: string; email: string | null; displayName: string | null } | null) => void) | null = null;
@@ -69,6 +70,14 @@ const fake = vi.hoisted(() => {
         data: () => workspace ?? undefined,
       };
     }
+    if (path.endsWith('/settings/dictionary')) {
+      return {
+        metadata: { hasPendingWrites: false, fromCache: false },
+        docChanges: () => [],
+        exists: () => dictionary != null,
+        data: () => dictionary ?? undefined,
+      };
+    }
     const docs = docsFor(path);
     return {
       metadata: { hasPendingWrites: false, fromCache: false },
@@ -94,6 +103,12 @@ const fake = vi.hoisted(() => {
     },
     set workspace(value: DocData | null) {
       workspace = value;
+    },
+    get dictionary() {
+      return dictionary;
+    },
+    set dictionary(value: DocData | null) {
+      dictionary = value;
     },
     listeners,
     apps,
@@ -128,6 +143,7 @@ const fake = vi.hoisted(() => {
       notes.clear();
       folders.clear();
       workspace = null;
+      dictionary = null;
       listeners.length = 0;
       apps.length = 0;
       authCallback = null;
@@ -181,8 +197,15 @@ vi.mock('firebase/firestore', () => ({
     })),
   }),
   getDoc: async (ref: { path: string }) => ({
-    exists: () => (ref.path.endsWith('/meta/workspace') ? fake.workspace != null : false),
-    data: () => fake.workspace ?? undefined,
+    exists: () => {
+      if (ref.path.endsWith('/meta/workspace')) return fake.workspace != null;
+      if (ref.path.endsWith('/settings/dictionary')) return fake.dictionary != null;
+      return false;
+    },
+    data: () => {
+      if (ref.path.endsWith('/settings/dictionary')) return fake.dictionary ?? undefined;
+      return fake.workspace ?? undefined;
+    },
   }),
   getFirestore: () => ({}),
   initializeFirestore: () => ({}),
@@ -222,6 +245,9 @@ vi.mock('firebase/firestore', () => ({
             fake.emit(op.path.split('/').slice(0, -1).join('/'));
           } else if (op.path.endsWith('/meta/workspace')) {
             fake.workspace = op.data;
+            fake.emit(op.path);
+          } else if (op.path.endsWith('/settings/dictionary')) {
+            fake.dictionary = op.data;
             fake.emit(op.path);
           }
         }
@@ -290,6 +316,7 @@ function createHost(initial?: Partial<FirebaseSyncSnapshot>): {
     notes: initial?.notes ?? [note({ id: 'inbox', title: 'Inbox', body: '# Inbox\n' })],
     folders: initial?.folders ?? [folder('')].filter((item) => item.path),
     metadata: initial?.metadata ?? metadata(),
+    dictionary: initial?.dictionary ?? { words: [], updated: '' },
     skipNoteIds: initial?.skipNoteIds ?? [],
     activeNoteId: initial?.activeNoteId ?? 'inbox',
   };
@@ -300,6 +327,7 @@ function createHost(initial?: Partial<FirebaseSyncSnapshot>): {
       snapshot.notes = payload.notes;
       snapshot.folders = payload.folders;
       snapshot.metadata = payload.metadata;
+      snapshot.dictionary = payload.dictionary;
     },
     onState: (state) => {
       states.push(state);
@@ -536,6 +564,23 @@ describe('FirebaseSyncEngine realtime sync', () => {
       expect(engine.getState().pending).toBe(false);
       expect(engine.getState().message).toContain('permiso');
     }, { timeout: 2000 });
+    engine.stop();
+  });
+
+  it('uploads a local personal dictionary and applies a newer remote dictionary', async () => {
+    const { host, snapshot } = createHost({
+      notes: [note({ id: 'inbox', title: 'Inbox', body: '# Inbox\n', dirty: false })],
+      dictionary: { words: ['ENAP'], updated: '2026-01-02T00:00:00.000Z' },
+    });
+    const engine = new FirebaseSyncEngine(host);
+    await signIn(engine);
+    expect(fake.dictionary?.words).toEqual(['ENAP']);
+
+    fake.dictionary = { words: ['ENAP', 'Zettelkasten'], updated: '2026-01-04T00:00:00.000Z' };
+    fake.emit('users/user-1/settings/dictionary');
+    await vi.waitFor(() => {
+      expect(snapshot.dictionary.words).toEqual(['ENAP', 'Zettelkasten']);
+    });
     engine.stop();
   });
 });
