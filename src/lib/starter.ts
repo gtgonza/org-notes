@@ -41,7 +41,7 @@ Bienvenido a **Notas**. Es un cuaderno local, calmado y pensado para el teclado.
 
 # Atajos
 
-- \`Cmd/Ctrl+K\` captura rápida
+- \`Cmd/Ctrl+K\` buscar, saltar o crear una nota
 - \`Cmd/Ctrl+P\` buscar o saltar a una nota
 - \`Cmd/Ctrl+\\\` contraer o expandir la barra lateral
 - \`Cmd/Ctrl+Enter\` marca TODO / DONE o una casilla
@@ -79,9 +79,9 @@ Agrupa notas en secciones como Estudio o Trabajo. Elige una sección para ver su
 
 Captura rápida. Lo que llegue aquí se puede ordenar después.
 
-## TODO Vaciar la bandeja cuando haya un rato #inbox
+## TODO Vaciar la bandeja cuando haya un rato #inbox @2026-12-21
 
-- [ ] Revisar la [[Guía rápida]]
+- [ ] Revisar la [[Guía rápida]] @2026-12-22
 - [ ] Abrir [[Mínimos cuadrados]] y plegar una sección
 
 ## Capturas
@@ -108,7 +108,7 @@ $$
 
 si $X'X$ es invertible.
 
-## TODO Repasar supuestos de Gauss-Markov #estudio
+## TODO Repasar supuestos de Gauss-Markov #estudio @2026-12-23
 
 - [ ] Linealidad en parámetros
 - [ ] Exogeneidad estricta
