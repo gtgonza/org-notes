@@ -144,6 +144,17 @@ describe('math and render', () => {
     expect(html).toContain('wikilink');
     expect(html).toContain('katex');
   });
+
+  it('does not render US dollar amounts as KaTeX', () => {
+    const html = renderMarkdown('US$ 1.800 a US$ 2.500 millones y $E = mc^2$', {
+      notes: [],
+      foldedLines: [],
+      globalFold: 'all',
+    });
+    expect(html).toContain('US$ 1.800 a US$ 2.500 millones');
+    expect(html).toContain('katex');
+    expect(html).not.toMatch(/katex[\s\S]*1\.800/);
+  });
 });
 
 const ENAP_LIST = `- La propuesta debe compatibilizar cuatro objetivos que deben coexistir a lo largo del ciclo de negocios de la empresa:

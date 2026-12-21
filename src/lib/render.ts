@@ -2,6 +2,7 @@ import type { GlobalFold, Note } from '../types';
 import { parseHeadingLine, parseHeadings } from './markdown';
 import { hiddenLineSet, isHeadingFolded } from './fold';
 import { indentWidth, parseListLine, type ParsedListLine } from './lists';
+import { replaceMath } from './inlineMath';
 import { escapeHtml, renderMath } from './math';
 import { resolveNote } from './wikilinks';
 
@@ -407,8 +408,7 @@ function inline(text: string, notes: Note[]): string {
 
   out = out.replace(/`([^`]+)`/g, (_, code: string) => stash(`<code>${escapeHtml(code)}</code>`));
 
-  out = out.replace(/\$\$([^$]+)\$\$/g, (_, tex: string) => stash(renderMath(tex, true)));
-  out = out.replace(/\$([^$\n]+)\$/g, (_, tex: string) => stash(renderMath(tex, false)));
+  out = replaceMath(out, (match) => stash(renderMath(match.latex, match.display)));
 
   out = out.replace(/\[\[([^\]|#]+)(?:#([^\]|]+))?(?:\|([^\]]+))?\]\]/g, (_, target: string, heading: string | undefined, alias: string | undefined) => {
     const resolved = resolveNote(target, notes);

@@ -1,4 +1,5 @@
 import type { AppSettings, Folder, Note } from '../types';
+import { clampEditorFontSize, EDITOR_FONT_DEFAULT } from './fontSize';
 import { normalizeNote } from './notes';
 import { normalizeFolder } from './paths';
 
@@ -135,6 +136,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   pinnedNotes: [],
   pinnedFolders: [],
   pinnedCollapsed: false,
+  editorFontSize: EDITOR_FONT_DEFAULT,
 };
 
 export function loadAppSettings(): AppSettings {
@@ -152,6 +154,7 @@ export function loadAppSettings(): AppSettings {
       pinnedNotes: Array.isArray(parsed.pinnedNotes) ? parsed.pinnedNotes : [],
       pinnedFolders: Array.isArray(parsed.pinnedFolders) ? parsed.pinnedFolders : [],
       pinnedCollapsed: Boolean(parsed.pinnedCollapsed),
+      editorFontSize: clampEditorFontSize(parsed.editorFontSize),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

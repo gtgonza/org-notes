@@ -9,7 +9,6 @@ import {
   replaceFolderPrefix,
   sanitizeFolderSegment,
 } from './paths';
-import { uniqueSlug } from './slug';
 
 export function liveFolders(folders: Folder[]): Folder[] {
   return folders
@@ -136,16 +135,12 @@ export function touchFolder(folder: Folder, patch: Partial<Pick<Folder, 'path' |
   };
 }
 
-export function moveNoteToFolder(note: Note, folder: string, notes: Note[]): Note {
+export function moveNoteToFolder(note: Note, folder: string, _notes?: Note[]): Note {
   const dest = normalizeFolder(folder);
-  const taken = notes
-    .filter((item) => !item.deleted && item.id !== note.id && normalizeFolder(item.folder) === dest)
-    .map((item) => item.slug);
-  const slug = taken.includes(note.slug) ? uniqueSlug(note.slug, taken) : note.slug;
   return {
     ...note,
     folder: dest,
-    slug,
+    slug: note.slug,
     dirty: true,
     deleted: false,
     updated: nowIso(),

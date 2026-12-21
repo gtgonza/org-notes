@@ -44,10 +44,10 @@ Bienvenido a **Notas**. Es un cuaderno local, calmado y pensado para el teclado.
 - \`Cmd/Ctrl+K\` buscar, saltar o crear una nota
 - \`Cmd/Ctrl+P\` buscar o saltar a una nota
 - \`Cmd/Ctrl+\\\` contraer o expandir la barra lateral
+- \`Cmd/Ctrl+B\` negrita y \`Cmd/Ctrl+I\` cursiva
 - \`Cmd/Ctrl+Enter\` marca TODO / DONE o una casilla
 - \`Tab\` en un encabezado pliega o despliega su sección
 - \`Shift+Tab\` cicla Panorama → Contenido → Todo
-- \`Cmd/Ctrl+E\` alterna Editar / Vista
 
 # Plegado
 

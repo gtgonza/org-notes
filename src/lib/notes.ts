@@ -1,7 +1,7 @@
 import type { Note } from '../types';
 import { titleFromBody } from './frontmatter';
 import { normalizeFolder, notePath } from './paths';
-import { uniqueSlug } from './slug';
+import { titleSlug, uniqueSlug } from './slug';
 
 export function nowIso(): string {
   return new Date().toISOString();
@@ -18,18 +18,17 @@ export function normalizeNote(note: Note): Note {
 
 export function createNote(title: string, existing: Note[], body?: string, folder = ''): Note {
   const dest = normalizeFolder(folder);
-  const taken = existing
-    .filter((n) => !n.deleted && normalizeFolder(n.folder) === dest)
-    .map((n) => n.slug);
+  const takenSlugs = existing.filter((n) => !n.deleted).map((n) => n.slug);
   const globalIds = existing.map((n) => n.id);
-  const slug = uniqueSlug(title, taken);
-  const id = uniqueSlug(slug, globalIds);
   const stamp = nowIso();
   const content = body ?? `# ${title}\n\n`;
+  const resolvedTitle = titleFromBody(content, title);
+  const id = uniqueSlug(titleSlug(resolvedTitle, 'nota'), globalIds);
+  const slug = uniqueSlug(titleSlug(resolvedTitle, id), takenSlugs);
   return {
     id,
     slug,
-    title: titleFromBody(content, title),
+    title: resolvedTitle,
     body: content,
     folder: dest,
     created: stamp,
@@ -42,6 +41,31 @@ export function createNote(title: string, existing: Note[], body?: string, folde
     lastSyncedUpdated: null,
     lastSyncedPath: null,
   };
+}
+
+export function assignNoteSlugs(notes: Note[]): Note[] {
+  const live = notes
+    .filter((note) => !note.deleted)
+    .slice()
+    .sort((a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id));
+  const taken = new Set<string>();
+  const slugById = new Map<string, string>();
+  for (const note of live) {
+    const base = titleSlug(note.title, note.id);
+    let slug = base;
+    let index = 2;
+    while (taken.has(slug)) {
+      slug = `${base}-${index}`;
+      index += 1;
+    }
+    taken.add(slug);
+    slugById.set(note.id, slug);
+  }
+  return notes.map((note) => {
+    const slug = slugById.get(note.id);
+    if (!slug || slug === note.slug) return note;
+    return { ...note, slug, dirty: true, updated: nowIso() };
+  });
 }
 
 export function touchNote(note: Note, patch: Partial<Pick<Note, 'body' | 'title' | 'folder' | 'slug'>>): Note {
@@ -92,8 +116,8 @@ export function currentNotePath(note: Note): string {
 export function findNoteByRoute(notes: Note[], routeKey: string): Note | undefined {
   const live = notes.filter((n) => !n.deleted);
   return (
-    live.find((n) => n.id === routeKey) ||
     live.find((n) => n.slug === routeKey) ||
+    live.find((n) => n.id === routeKey) ||
     live.find((n) => currentNotePath(n) === routeKey || currentNotePath(n) === `${routeKey}.md`)
   );
 }
