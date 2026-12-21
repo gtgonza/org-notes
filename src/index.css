@@ -195,8 +195,8 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.25rem;
-  height: 1.7rem;
+  width: 1.55rem;
+  height: 1.9rem;
   padding: 0;
   color: var(--muted);
   flex: none;
@@ -264,7 +264,10 @@ button {
 
 .drawer-close {
   font-size: 0.86rem;
-  padding: 0.28rem 0.55rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--paper-2) 80%, transparent);
+  color: var(--ink);
 }
 
 .color-row {
@@ -986,9 +989,14 @@ button {
     height: 2.4rem;
   }
   .section-row, .side-action, .pinned-item { min-height: 40px; }
+  .section-chevron-btn {
+    width: 2.2rem;
+    height: 2.4rem;
+  }
   .drawer-close {
-    min-height: 2.2rem;
-    padding: 0.35rem 0.7rem;
+    min-height: 2.5rem;
+    min-width: 4.4rem;
+    padding: 0.45rem 0.85rem;
   }
   .app.drawer-open .fab { display: none; }
   .topbar {

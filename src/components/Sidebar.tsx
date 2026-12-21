@@ -122,7 +122,8 @@ function SidebarExpanded(props: SidebarProps) {
   const pageNotes = filtering ? props.visibleNotes : notesInFolder(props.listedNotes, selected);
   const sections = topLevelSections(props.folders);
   const unfiledCollapsed = props.collapsedFolders.includes(UNFILED_COLLAPSE_KEY);
-  const showPages = filtering || selected !== '' || !unfiledCollapsed;
+  const selectedCollapsed = props.collapsedFolders.includes(selected);
+  const showPages = filtering || !selectedCollapsed;
   const pinnedNoteItems = props.pinnedNotes
     .map((id) => props.notes.find((note) => note.id === id && !note.deleted))
     .filter((note): note is Note => Boolean(note));
@@ -260,6 +261,10 @@ function SidebarExpanded(props: SidebarProps) {
             />
           ))}
         </div>
+      )}
+
+      {!filtering && selectedCollapsed && (
+        <p className="muted empty-pages">Esta sección está plegada.</p>
       )}
 
       {showPages && (

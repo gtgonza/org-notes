@@ -191,7 +191,9 @@ export default function App() {
       console.error(err);
       setReady(true);
     });
-  }, [settings.lastNoteId]);
+    // Load once on boot. Re-running when lastNoteId changes would discard a freshly created empty draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const persist = useCallback((next: Note) => {
     setNotes((prev) => {
