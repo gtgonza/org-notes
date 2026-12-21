@@ -40,6 +40,13 @@ export async function loadNotes(): Promise<Note[]> {
   });
 }
 
+export async function deleteNoteRecord(id: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(NOTES, 'readwrite');
+  tx.objectStore(NOTES).delete(id);
+  await txDone(tx);
+}
+
 export async function saveNote(note: Note): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(NOTES, 'readwrite');
@@ -124,6 +131,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   sidebarCollapsed: false,
   collapsedFolders: [],
   selectedFolder: '',
+  sectionColors: {},
+  pinnedNotes: [],
+  pinnedFolders: [],
+  pinnedCollapsed: false,
 };
 
 export function loadAppSettings(): AppSettings {
@@ -137,6 +148,10 @@ export function loadAppSettings(): AppSettings {
       collapsedFolders: Array.isArray(parsed.collapsedFolders) ? parsed.collapsedFolders : [],
       sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
       selectedFolder: typeof parsed.selectedFolder === 'string' ? parsed.selectedFolder : '',
+      sectionColors: parsed.sectionColors && typeof parsed.sectionColors === 'object' ? parsed.sectionColors : {},
+      pinnedNotes: Array.isArray(parsed.pinnedNotes) ? parsed.pinnedNotes : [],
+      pinnedFolders: Array.isArray(parsed.pinnedFolders) ? parsed.pinnedFolders : [],
+      pinnedCollapsed: Boolean(parsed.pinnedCollapsed),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -150,11 +165,16 @@ export function saveAppSettings(settings: AppSettings): void {
 export function loadGithubSettings(): GithubSettings {
   try {
     const raw = localStorage.getItem(GITHUB_KEY);
-    if (!raw) return { repo: '', branch: 'main', token: '' };
+    if (!raw) return { repo: '', branch: 'main', token: '', autoSync: true };
     const parsed = JSON.parse(raw) as GithubSettings;
-    return { repo: parsed.repo ?? '', branch: parsed.branch || 'main', token: parsed.token ?? '' };
+    return {
+      repo: parsed.repo ?? '',
+      branch: parsed.branch || 'main',
+      token: parsed.token ?? '',
+      autoSync: parsed.autoSync !== false,
+    };
   } catch {
-    return { repo: '', branch: 'main', token: '' };
+    return { repo: '', branch: 'main', token: '', autoSync: true };
   }
 }
 

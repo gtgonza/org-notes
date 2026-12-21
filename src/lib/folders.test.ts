@@ -51,10 +51,13 @@ describe('folder paths', () => {
       { path: 'Estudio/econometria.md', type: 'blob', sha: '3' },
       { path: 'Estudio/.gitkeep', type: 'blob', sha: '4' },
       { path: 'README.md', type: 'blob', sha: '5' },
+      { path: '.org-notes.json', type: 'blob', sha: '6' },
     ]);
     expect(tree.files.map((file) => file.path).sort()).toEqual(['Estudio/econometria.md', 'README.md', 'inbox.md']);
     expect(tree.folders).toContain('Estudio');
     expect(tree.gitkeeps[0]?.folder).toBe('Estudio');
+    expect(tree.metadataSha).toBe('6');
+    expect(tree.files.some((file) => file.path === '.org-notes.json')).toBe(false);
   });
 });
 
@@ -90,7 +93,7 @@ describe('folder organization', () => {
     expect(topLevelSections(folders).map((folder) => folder.path)).toEqual(['Estudio', 'Trabajo']);
     expect(sectionLabel('')).toBe('Sin sección');
     expect(canCreateSubsection('Estudio')).toBe(true);
-    expect(canCreateSubsection('Estudio/Cálculo')).toBe(false);
+    expect(canCreateSubsection('Estudio/Cálculo')).toBe(true);
   });
 
   it('creates a note inside a folder with a folder-local slug', () => {

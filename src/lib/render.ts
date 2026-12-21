@@ -116,7 +116,7 @@ export function renderMarkdown(body: string, options: RenderOptions): string {
         : '';
       html.push(
         `<div class="heading-row level-${heading.level}" data-line="${i}">` +
-          `<button type="button" class="fold-btn" data-action="toggle-fold" data-line="${i}" aria-label="Plegar sección">${folded ? '▸' : '▾'}</button>` +
+          `<button type="button" class="fold-btn" data-action="toggle-fold" data-line="${i}" aria-label="Plegar sección"><svg class="section-chevron ${folded ? 'closed' : 'open'}" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10.2 12 14l4-3.8"/></svg></button>` +
           `<h${heading.level} id="${slugAnchor(heading.text)}">${todo}${inline(heading.text, options.notes)}</h${heading.level}>` +
           `</div>`,
       );
@@ -147,7 +147,7 @@ export function renderMarkdown(body: string, options: RenderOptions): string {
       if (listType && listType !== 'ul') flushList();
       listType = 'ul';
       listBuf.push(
-        `<li class="task" data-line="${i}"><button type="button" class="check ${check.done ? 'done' : ''}" data-action="toggle-todo" data-line="${i}" aria-label="Cambiar pendiente">${check.done ? '☑' : '☐'}</button><span>${inline(check.text, options.notes)}</span></li>`,
+        `<li class="task" data-line="${i}"><button type="button" class="check ${check.done ? 'done' : ''}" data-action="toggle-todo" data-line="${i}" aria-label="Cambiar pendiente">${check.done ? '✓' : ''}</button><span>${inline(check.text, options.notes)}</span></li>`,
       );
       i += 1;
       continue;

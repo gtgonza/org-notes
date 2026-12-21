@@ -2,7 +2,7 @@ import type { SVGProps } from 'react';
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
 
-function Svg({ size = 18, children, ...props }: IconProps) {
+function Svg({ size = 16, children, ...props }: IconProps) {
   return (
     <svg
       width={size}
@@ -71,7 +71,7 @@ export function IconSettings(props: IconProps) {
   return (
     <Svg {...props}>
       <circle cx="12" cy="12" r="3" />
-      <path d="M12 3.8v2.1M12 18.1v2.1M4.9 6.5l1.5 1.5M17.6 16l1.5 1.5M3.8 12h2.1M18.1 12h2.1M4.9 17.5l1.5-1.5M17.6 8l1.5-1.5" />
+      <path d="M12 3.6v1.8M12 18.6v1.8M3.6 12h1.8M18.6 12h1.8M6.1 6.1l1.3 1.3M16.6 16.6l1.3 1.3M6.1 17.9l1.3-1.3M16.6 7.4l1.3-1.3" />
     </Svg>
   );
 }
@@ -143,6 +143,60 @@ export function IconMenu(props: IconProps) {
   return (
     <Svg {...props}>
       <path d="M5 7h14M5 12h14M5 17h14" />
+    </Svg>
+  );
+}
+
+export function IconClose(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M7 7l10 10M17 7 7 17" />
+    </Svg>
+  );
+}
+
+export function IconStar(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m12 4.4 2.1 4.3 4.7.7-3.4 3.3.8 4.7L12 15.2 7.8 17.4l.8-4.7-3.4-3.3 4.7-.7L12 4.4Z" />
+    </Svg>
+  );
+}
+
+export function IconCopy(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="8.2" y="8.2" width="10.2" height="10.2" rx="1.8" />
+      <path d="M6.2 15.2H5.8A1.8 1.8 0 0 1 4 13.4V5.8A1.8 1.8 0 0 1 5.8 4h7.6A1.8 1.8 0 0 1 15.2 5.8v.4" />
+    </Svg>
+  );
+}
+
+export function IconDownload(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12 4.5v10.2" />
+      <path d="m8.2 11.2 3.8 3.8 3.8-3.8" />
+      <path d="M5 18.8h14" />
+    </Svg>
+  );
+}
+
+export function IconTrash(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5.5 7.5h13" />
+      <path d="M9.2 7.5V5.8A1.3 1.3 0 0 1 10.5 4.5h3a1.3 1.3 0 0 1 1.3 1.3v1.7" />
+      <path d="M8 7.5v10.2A1.8 1.8 0 0 0 9.8 19.5h4.4A1.8 1.8 0 0 0 16 17.7V7.5" />
+    </Svg>
+  );
+}
+
+export function IconMove(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4.5 7.2A1.7 1.7 0 0 1 6.2 5.5h3.4l1.5 1.7h6.7A1.7 1.7 0 0 1 19.5 9v8.2a1.7 1.7 0 0 1-1.7 1.7H6.2A1.7 1.7 0 0 1 4.5 17.2V7.2Z" />
+      <path d="M10 13h5.2M13.2 10.8 15.4 13l-2.2 2.2" />
     </Svg>
   );
 }

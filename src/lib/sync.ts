@@ -1,17 +1,28 @@
-import type { Folder, Note, SyncConflict } from '../types';
+import type { Folder, Note, OrgNotesMetadata, SyncConflict } from '../types';
 import { emptyFolders, ensureFolderPath, ensureFoldersFromNotes, liveFolders } from './folders';
-import { currentNotePath, noteChangedSinceSync, nowIso } from './notes';
-import { normalizeFolder, notePath } from './paths';
-import { uniqueSlug } from './slug';
 import {
-  deleteRemotePath,
+  commitTreeChanges,
+  getBranchHead,
+  getRemoteMetadata,
   getRemoteNote,
   listRemoteTree,
-  putGitkeep,
-  putRemoteNote,
+  serializeNoteContent,
   type RemoteGitkeep,
   type RemoteNote,
+  type TreeChange,
 } from './github';
+import { currentNotePath, noteChangedSinceSync, nowIso } from './notes';
+import {
+  emptyMetadata,
+  mergeMetadata,
+  metadataEquals,
+  metadataFromState,
+  parseMetadata,
+  serializeMetadata,
+  ORG_NOTES_META_PATH,
+} from './orgNotesMeta';
+import { gitkeepPath, normalizeFolder, notePath } from './paths';
+import { uniqueSlug } from './slug';
 
 export interface SyncPlan {
   pull: RemoteNote[];
@@ -19,6 +30,17 @@ export interface SyncPlan {
   removeLocal: string[];
   removeRemote: Note[];
   conflicts: SyncConflict[];
+}
+
+export interface SyncRunResult {
+  notes: Note[];
+  folders: Folder[];
+  metadata: OrgNotesMetadata;
+  metadataSha: string | null;
+  commitSha: string | null;
+  conflicts: SyncConflict[];
+  pulled: number;
+  pushed: number;
 }
 
 export function bodiesDiffer(a: string, b: string): boolean {
@@ -223,80 +245,184 @@ function mergeRemoteFolders(local: Folder[], remoteFolders: string[], gitkeeps: 
   return next;
 }
 
+async function loadRemoteNotes(
+  repo: string,
+  branch: string,
+  token: string,
+  files: Array<{ path: string; sha: string; slug: string; folder: string }>,
+  localNotes: Note[],
+): Promise<RemoteNote[]> {
+  const remoteNotes: RemoteNote[] = [];
+  for (const file of files) {
+    const local = matchLocalNote(localNotes, file);
+    if (local?.githubSha && local.githubSha === file.sha && local.lastSyncedBody != null) {
+      remoteNotes.push({
+        slug: file.slug,
+        folder: file.folder,
+        path: file.path,
+        sha: file.sha,
+        title: local.lastSyncedTitle ?? local.title,
+        body: local.lastSyncedBody,
+        updated: local.lastSyncedUpdated,
+        created: local.created,
+      });
+      continue;
+    }
+    remoteNotes.push(await getRemoteNote(repo, branch, token, file));
+  }
+  return remoteNotes;
+}
+
+export function hasPendingLocalChanges(
+  notes: Note[],
+  folders: Folder[],
+  metadataDirty: boolean,
+  skipNoteIds: Iterable<string> = [],
+): boolean {
+  const skip = new Set(skipNoteIds);
+  if (metadataDirty) return true;
+  if (folders.some((folder) => folder.dirty)) return true;
+  return notes.some((note) => {
+    if (skip.has(note.id)) return false;
+    if (note.deleted) return Boolean(note.githubSha || note.lastSyncedPath);
+    return note.dirty || noteChangedSinceSync(note);
+  });
+}
+
+export function reconcileAfterSync(snapshot: Note[], current: Note[], synced: Note[]): Note[] {
+  const snapById = new Map(snapshot.map((note) => [note.id, note]));
+  const syncedById = new Map(synced.map((note) => [note.id, note]));
+  const currentById = new Map(current.map((note) => [note.id, note]));
+  const ids = new Set([...currentById.keys(), ...syncedById.keys()]);
+  const next: Note[] = [];
+
+  for (const id of ids) {
+    const live = currentById.get(id);
+    const applied = syncedById.get(id);
+    const before = snapById.get(id);
+    if (!live && applied) {
+      next.push(applied);
+      continue;
+    }
+    if (live && !applied) {
+      next.push(live);
+      continue;
+    }
+    if (!live || !applied) continue;
+    const editedDuringSync =
+      !before ||
+      live.body !== before.body ||
+      live.title !== before.title ||
+      live.folder !== before.folder ||
+      live.slug !== before.slug ||
+      live.deleted !== before.deleted ||
+      live.updated !== before.updated;
+    if (!editedDuringSync) {
+      next.push(applied);
+      continue;
+    }
+    next.push({
+      ...live,
+      githubSha: applied.githubSha ?? live.githubSha,
+      lastSyncedBody: applied.lastSyncedBody,
+      lastSyncedTitle: applied.lastSyncedTitle,
+      lastSyncedUpdated: applied.lastSyncedUpdated,
+      lastSyncedPath: applied.lastSyncedPath,
+      dirty: true,
+    });
+  }
+
+  return next;
+}
+
 export async function runGithubSync(options: {
   notes: Note[];
   folders?: Folder[];
+  metadata?: OrgNotesMetadata;
+  lastSyncedMetadata?: OrgNotesMetadata | null;
+  lastCommitSha?: string | null;
+  lastMetadataSha?: string | null;
+  metadataDirty?: boolean;
+  skipNoteIds?: string[];
   repo: string;
   branch: string;
   token: string;
-}): Promise<{ notes: Note[]; folders: Folder[]; conflicts: SyncConflict[]; pulled: number; pushed: number }> {
+}): Promise<SyncRunResult> {
+  const skip = new Set(options.skipNoteIds ?? []);
+  const workingNotes = options.notes.filter((note) => !skip.has(note.id) || Boolean(note.githubSha));
+  const skipped = options.notes.filter((note) => skip.has(note.id) && !note.githubSha);
+
+  const head = await getBranchHead(options.repo, options.branch, options.token);
   const tree = await listRemoteTree(options.repo, options.branch, options.token);
-  const remoteNotes: RemoteNote[] = [];
-  for (const file of tree.files) {
-    remoteNotes.push(await getRemoteNote(options.repo, options.branch, options.token, file));
-  }
+  const remoteNotes = await loadRemoteNotes(options.repo, options.branch, options.token, tree.files, workingNotes);
+  const plan = planSync(workingNotes, remoteNotes);
+  const conflictIds = new Set(plan.conflicts.map((conflict) => conflict.noteId));
 
-  const plan = planSync(options.notes, remoteNotes);
-  if (plan.conflicts.length) {
-    return {
-      notes: options.notes,
-      folders: options.folders ?? [],
-      conflicts: plan.conflicts,
-      pulled: 0,
-      pushed: 0,
-    };
-  }
-
-  const byId = new Map(options.notes.map((n) => [n.id, n]));
+  const byId = new Map(workingNotes.map((note) => [note.id, note]));
   const snapshot = () => [...byId.values()];
 
   for (const remote of plan.pull) {
     const local = matchLocalNote(snapshot(), remote);
+    if (local && conflictIds.has(local.id)) continue;
     const next = applyRemoteNote(local, remote, snapshot());
     if (local && local.id !== next.id) byId.delete(local.id);
     byId.set(next.id, next);
   }
 
   for (const id of plan.removeLocal) {
+    if (conflictIds.has(id)) continue;
     const local = byId.get(id);
     if (local) byId.set(id, { ...local, deleted: true, dirty: false });
   }
 
-  let pushed = 0;
+  const localMetadata =
+    options.metadata ??
+    metadataFromState(
+      { sectionColors: {}, pinnedNotes: [], pinnedFolders: [] },
+      options.folders ?? [],
+      snapshot(),
+    );
+  let remoteMetadata: OrgNotesMetadata | null = null;
+  if (tree.metadataSha) {
+    const remoteFile = await getRemoteMetadata(options.repo, options.token, tree.metadataSha);
+    remoteMetadata = remoteFile ? parseMetadata(remoteFile.raw) : null;
+  }
+  const mergedMetadata = mergeMetadata(options.lastSyncedMetadata ?? null, localMetadata, remoteMetadata, {
+    localDirty: Boolean(options.metadataDirty),
+    lastSynced: Boolean(options.lastSyncedMetadata || options.lastMetadataSha),
+  });
+
+  let folders = mergeRemoteFolders(options.folders ?? [], tree.folders, tree.gitkeeps);
+  for (const path of mergedMetadata.emptyFolders) {
+    folders = ensureFolderPath(folders, path);
+  }
+  folders = ensureFoldersFromNotes(folders, snapshot());
+
+  const changes: TreeChange[] = [];
+  const pushedNotes: Note[] = [];
+
   for (const local of plan.removeRemote) {
+    if (conflictIds.has(local.id)) continue;
     const remotePath = local.lastSyncedPath ?? currentNotePath(local);
-    if (local.githubSha) {
-      await deleteRemotePath(options.repo, options.branch, options.token, remotePath, local.githubSha);
-    }
+    changes.push({ path: remotePath, content: null });
     byId.set(local.id, { ...local, dirty: false, githubSha: null, lastSyncedPath: null });
-    pushed += 1;
+    pushedNotes.push(local);
   }
 
-  const toPush = plan.push.map((n) => byId.get(n.id) ?? n);
+  const toPush = plan.push.map((note) => byId.get(note.id) ?? note).filter((note) => !conflictIds.has(note.id));
   for (const note of toPush) {
     if (note.deleted) continue;
     const path = currentNotePath(note);
     const previousPath = note.lastSyncedPath;
-    const shaForPut = previousPath && previousPath !== path ? null : note.githubSha;
-    const sha = await putRemoteNote(options.repo, options.branch, options.token, {
-      slug: note.slug,
-      folder: note.folder,
+    changes.push({
       path,
-      title: note.title,
-      body: note.body,
-      created: note.created,
-      updated: note.updated,
-      sha: shaForPut,
+      content: serializeNoteContent(note),
     });
-    if (previousPath && previousPath !== path && note.githubSha) {
-      await deleteRemotePath(options.repo, options.branch, options.token, previousPath, note.githubSha);
+    if (previousPath && previousPath !== path) {
+      changes.push({ path: previousPath, content: null });
     }
-    byId.set(note.id, markSynced(note, sha));
-    pushed += 1;
+    pushedNotes.push(note);
   }
-
-  let folders = mergeRemoteFolders(options.folders ?? [], tree.folders, tree.gitkeeps);
-  folders = ensureFoldersFromNotes(folders, snapshot());
 
   const empties = emptyFolders(folders, snapshot());
   const emptyPaths = new Set(empties.map((folder) => folder.path));
@@ -305,10 +431,7 @@ export async function runGithubSync(options: {
   for (const folder of liveFolders(folders)) {
     if (!emptyPaths.has(folder.path)) {
       const keep = remoteKeep.get(folder.path);
-      if (keep) {
-        await deleteRemotePath(options.repo, options.branch, options.token, keep.path, keep.sha);
-        pushed += 1;
-      }
+      if (keep) changes.push({ path: keep.path, content: null });
       const index = folders.findIndex((item) => item.path === folder.path);
       if (index !== -1) folders[index] = { ...folders[index], githubSha: null, dirty: false };
       continue;
@@ -319,31 +442,141 @@ export async function runGithubSync(options: {
       if (index !== -1) folders[index] = { ...folders[index], githubSha: keep.sha, dirty: false };
       continue;
     }
-    const sha = await putGitkeep(options.repo, options.branch, options.token, folder.path, keep?.sha ?? folder.githubSha);
+    if (!keep || folder.dirty) {
+      changes.push({ path: gitkeepPath(folder.path), content: '\n' });
+    }
     const index = folders.findIndex((item) => item.path === folder.path);
-    if (index !== -1) folders[index] = { ...folders[index], githubSha: sha, dirty: false };
-    pushed += 1;
+    if (index !== -1) folders[index] = { ...folders[index], githubSha: keep?.sha ?? folder.githubSha, dirty: false };
   }
 
   for (const folder of folders.filter((item) => item.deleted)) {
     const keep = remoteKeep.get(folder.path);
-    if (keep) {
-      await deleteRemotePath(options.repo, options.branch, options.token, keep.path, keep.sha);
-      pushed += 1;
-    }
+    if (keep) changes.push({ path: keep.path, content: null });
+  }
+
+  const metadataPayload = {
+    ...mergedMetadata,
+    emptyFolders: empties.map((folder) => folder.path),
+    updated: nowIso(),
+  };
+  const shouldWriteMetadata =
+    Boolean(options.metadataDirty) ||
+    !tree.metadataSha ||
+    !remoteMetadata ||
+    !metadataEquals(metadataPayload, remoteMetadata);
+  if (shouldWriteMetadata && (metadataHasUsefulContent(metadataPayload) || Boolean(tree.metadataSha) || Boolean(options.metadataDirty))) {
+    changes.push({ path: ORG_NOTES_META_PATH, content: serializeMetadata(metadataPayload) });
   }
 
   folders = folders.filter((folder) => !folder.deleted);
 
+  let commitSha = head?.commitSha ?? options.lastCommitSha ?? null;
+  let metadataSha = tree.metadataSha;
+  const uniqueChanges = uniqueTreeChanges(changes);
+
+  if (uniqueChanges.length && plan.conflicts.length === 0) {
+    const committed = await commitTreeChanges({
+      repo: options.repo,
+      branch: options.branch,
+      token: options.token,
+      changes: uniqueChanges,
+      message: commitMessage(uniqueChanges),
+      expectedHeadSha: head?.commitSha ?? null,
+    });
+    commitSha = committed.commitSha || commitSha;
+    for (const note of pushedNotes) {
+      const current = byId.get(note.id);
+      if (!current || current.deleted) continue;
+      const sha = committed.blobShas[currentNotePath(current)];
+      if (sha) byId.set(current.id, markSynced(current, sha));
+    }
+    for (const folder of liveFolders(folders)) {
+      const sha = committed.blobShas[gitkeepPath(folder.path)];
+      if (!sha) continue;
+      const index = folders.findIndex((item) => item.path === folder.path);
+      if (index !== -1) folders[index] = { ...folders[index], githubSha: sha, dirty: false };
+    }
+    if (committed.blobShas[ORG_NOTES_META_PATH]) metadataSha = committed.blobShas[ORG_NOTES_META_PATH];
+  } else if (uniqueChanges.length && plan.conflicts.length > 0) {
+    const safeChanges = uniqueChanges.filter((change) => !changeTouchesConflict(change, plan.conflicts, workingNotes));
+    if (safeChanges.length) {
+      const committed = await commitTreeChanges({
+        repo: options.repo,
+        branch: options.branch,
+        token: options.token,
+        changes: safeChanges,
+        message: commitMessage(safeChanges),
+        expectedHeadSha: head?.commitSha ?? null,
+      });
+      commitSha = committed.commitSha || commitSha;
+      for (const note of pushedNotes) {
+        if (conflictIds.has(note.id)) continue;
+        const current = byId.get(note.id);
+        if (!current || current.deleted) continue;
+        const sha = committed.blobShas[currentNotePath(current)];
+        if (sha) byId.set(current.id, markSynced(current, sha));
+      }
+      if (committed.blobShas[ORG_NOTES_META_PATH]) metadataSha = committed.blobShas[ORG_NOTES_META_PATH];
+    }
+  }
+
+  const notes = [...snapshot(), ...skipped];
   return {
-    notes: snapshot(),
+    notes,
     folders,
-    conflicts: [],
-    pulled: plan.pull.length + plan.removeLocal.length,
-    pushed,
+    metadata: metadataPayload,
+    metadataSha,
+    commitSha,
+    conflicts: plan.conflicts,
+    pulled: plan.pull.filter((remote) => {
+      const local = matchLocalNote(workingNotes, remote);
+      return !local || !conflictIds.has(local.id);
+    }).length + plan.removeLocal.filter((id) => !conflictIds.has(id)).length,
+    pushed: uniqueChanges.length,
   };
+}
+
+function metadataHasUsefulContent(metadata: OrgNotesMetadata): boolean {
+  return (
+    Object.keys(metadata.sectionColors).length > 0 ||
+    metadata.pinnedNotes.length > 0 ||
+    metadata.pinnedFolders.length > 0 ||
+    metadata.emptyFolders.length > 0
+  );
+}
+
+function uniqueTreeChanges(changes: TreeChange[]): TreeChange[] {
+  const byPath = new Map<string, TreeChange>();
+  for (const change of changes) byPath.set(change.path, change);
+  return [...byPath.values()];
+}
+
+function changeTouchesConflict(change: TreeChange, conflicts: SyncConflict[], notes: Note[]): boolean {
+  for (const conflict of conflicts) {
+    const note = notes.find((item) => item.id === conflict.noteId);
+    const paths = new Set(
+      [conflict.remotePath, note ? currentNotePath(note) : null, note?.lastSyncedPath ?? null].filter(
+        (path): path is string => Boolean(path),
+      ),
+    );
+    if (paths.has(change.path)) return true;
+  }
+  return false;
+}
+
+function commitMessage(changes: TreeChange[]): string {
+  const writes = changes.filter((change) => change.content != null).length;
+  const deletes = changes.filter((change) => change.content == null).length;
+  if (writes && deletes) return `Sincronizar notas (${writes} cambios, ${deletes} eliminados)`;
+  if (deletes) return `Sincronizar notas (${deletes} eliminados)`;
+  if (writes === 1) return `Sincronizar ${changes[0]?.path ?? 'notas'}`;
+  return `Sincronizar notas (${writes} archivos)`;
 }
 
 export function remoteNotePath(note: Pick<Note, 'folder' | 'slug'>): string {
   return notePath(note);
+}
+
+export function defaultSyncMetadata(): OrgNotesMetadata {
+  return emptyMetadata();
 }

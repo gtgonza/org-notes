@@ -28,9 +28,9 @@ La app pública no guarda tus notas. Para copiarlas a GitHub:
 1. Crea un repositorio **privado** distinto, por ejemplo `notas-privadas`.
 2. Crea un token fine-grained limitado a ese repositorio, con permiso **Contents: Read and write**.
 3. En la app, abre **Ajustes**, indica `owner/repo`, la rama (`main`) y el token.
-4. Pulsa **Guardar y sincronizar**.
+4. Deja activada **Sincronización automática** y pulsa **Guardar**. También puedes usar **Sincronizar ahora**.
 
-El token se queda en `localStorage` de este dispositivo y solo se envía a `api.github.com`. Si hay cambios locales y remotos a la vez, la app pide qué versión conservar.
+El token se queda en `localStorage` de este dispositivo y solo se envía a `api.github.com`. Con la sincronización automática, la app baja cambios al abrir, al volver a la pestaña y cada pocos minutos, y sube tus ediciones tras una breve pausa. Varios archivos se guardan en un único commit. Los colores de sección, Destacadas y carpetas vacías viajan en `.org-notes.json`. Si la misma nota cambió en dos dispositivos, la app pide qué versión conservar.
 
 También puedes exportar una nota en `.md` o todas en un `.zip`. El `.zip` conserva la estructura de carpetas.
 
