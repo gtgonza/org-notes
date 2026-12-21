@@ -55,7 +55,10 @@ import { cycleHeadingTodo, openTodos, toggleTodoOnLine } from './lib/todos';
 import { insertWikilink, resolveNote, suggestNotes, wikilinkQueryAt } from './lib/wikilinks';
 import { renderMarkdown } from './lib/render';
 import { exportAllZip, exportNoteMarkdown } from './lib/export';
-import { runGithubSync, resolveConflictKeepLocal, resolveConflictKeepRemote } from './lib/sync';
+import { AutoSyncEngine, formatSyncStatus } from './lib/autoSync';
+import { metadataFromState } from './lib/orgNotesMeta';
+import { hasPendingLocalChanges, resolveConflictKeepLocal, resolveConflictKeepRemote } from './lib/sync';
+import { loadSyncState } from './lib/syncState';
 import { titleFromBody } from './lib/frontmatter';
 import {
   createFolder,
@@ -113,8 +116,16 @@ export default function App() {
   const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
   const saveTimer = useRef<number | null>(null);
   const notesRef = useRef<Note[]>([]);
+  const foldersRef = useRef<Folder[]>([]);
+  const settingsRef = useRef<AppSettings>(settings);
+  const githubRef = useRef<GithubSettings>(github);
   const currentIdRef = useRef<string | null>(null);
+  const engineRef = useRef<AutoSyncEngine | null>(null);
+  const applyingRemote = useRef(false);
   notesRef.current = notes;
+  foldersRef.current = folders;
+  settingsRef.current = settings;
+  githubRef.current = github;
 
   const current = useMemo(() => {
     if (route.kind !== 'note') return null;
@@ -195,6 +206,11 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const notifyLocalChange = useCallback(() => {
+    if (applyingRemote.current) return;
+    engineRef.current?.notifyLocalChange();
+  }, []);
+
   const persist = useCallback((next: Note) => {
     setNotes((prev) => {
       const updated = prev.map((n) => (n.id === next.id ? next : n));
@@ -205,13 +221,15 @@ export default function App() {
     saveTimer.current = window.setTimeout(() => {
       void saveNote(next);
     }, 180);
-  }, []);
+    notifyLocalChange();
+  }, [notifyLocalChange]);
 
   const persistNow = useCallback(async (nextNotes: Note[]) => {
     setNotes(nextNotes);
     notesRef.current = nextNotes;
     await saveNotes(nextNotes);
-  }, []);
+    notifyLocalChange();
+  }, [notifyLocalChange]);
 
   const discardEmptyDrafts = useCallback(async (keepId?: string | null) => {
     const state = loadDraftState();
@@ -244,8 +262,10 @@ export default function App() {
 
   const persistFolders = useCallback(async (nextFolders: Folder[]) => {
     setFolders(nextFolders);
+    foldersRef.current = nextFolders;
     await saveFolders(nextFolders);
-  }, []);
+    notifyLocalChange();
+  }, [notifyLocalChange]);
 
   const openNote = useCallback((note: Note) => {
     void discardEmptyDrafts(note.id);
@@ -300,40 +320,80 @@ export default function App() {
   }, [folders, notes, persistFolders, persistNow]);
 
   const syncNow = useCallback(async () => {
-    if (!github.repo || !github.token) {
+    if (!githubRef.current.repo || !githubRef.current.token) {
       setSettingsOpen(true);
       return;
     }
-    if (!navigator.onLine) {
-      setSyncStatus('offline');
-      setSyncMessage('Sin conexión');
-      return;
+    await engineRef.current?.syncNow();
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    const engine = new AutoSyncEngine({
+      getSnapshot: () => {
+        const drafts = loadDraftState();
+        const skipNoteIds = drafts.ids.filter((id) => !drafts.touched.includes(id));
+        return {
+          notes: notesRef.current,
+          folders: foldersRef.current,
+          metadata: metadataFromState(settingsRef.current, foldersRef.current, notesRef.current),
+          github: githubRef.current,
+          skipNoteIds,
+        };
+      },
+      applyResult: async (result) => {
+        applyingRemote.current = true;
+        try {
+          setNotes(result.notes);
+          notesRef.current = result.notes;
+          await saveNotes(result.notes);
+          setFolders(result.folders);
+          foldersRef.current = result.folders;
+          await saveFolders(result.folders);
+          setSettings((current) => ({
+            ...current,
+            sectionColors: result.metadata.sectionColors,
+            pinnedNotes: result.metadata.pinnedNotes,
+            pinnedFolders: result.metadata.pinnedFolders,
+          }));
+        } finally {
+          applyingRemote.current = false;
+        }
+      },
+      onState: (state) => {
+        setSyncStatus(state.status);
+        setSyncMessage(formatSyncStatus(state));
+        setConflicts(state.conflicts);
+      },
+      isOnline: () => navigator.onLine,
+    });
+    engineRef.current = engine;
+    engine.start();
+    if (hasPendingLocalChanges(notesRef.current, foldersRef.current, loadSyncState().metadataDirty)) {
+      engine.notifyLocalChange();
     }
-    setSyncStatus('syncing');
-    setSyncMessage('Sincronizando…');
-    try {
-      const result = await runGithubSync({
-        notes,
-        folders,
-        repo: github.repo,
-        branch: github.branch || 'main',
-        token: github.token,
-      });
-      if (result.conflicts.length) {
-        setConflicts(result.conflicts);
-        setSyncStatus('conflict');
-        setSyncMessage('Hay conflictos');
-        return;
-      }
-      await persistNow(result.notes);
-      await persistFolders(result.folders);
-      setSyncStatus('ok');
-      setSyncMessage(result.pulled || result.pushed ? 'Sincronizado' : 'Al día');
-    } catch (err) {
-      setSyncStatus('error');
-      setSyncMessage(err instanceof Error ? err.message : 'Error al sincronizar');
-    }
-  }, [folders, github, notes, persistFolders, persistNow]);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') engine.notifyFocus();
+    };
+    const onFocus = () => engine.notifyFocus();
+    const onOnline = () => engine.notifyOnline();
+    const onOffline = () => engine.notifyOffline();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    if (!navigator.onLine) engine.notifyOffline();
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      engine.stop();
+      if (engineRef.current === engine) engineRef.current = null;
+    };
+  }, [ready]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -437,6 +497,7 @@ export default function App() {
             collapsedFolders: dropFolderList(s.collapsedFolders, path),
             selectedFolder: s.selectedFolder === path || s.selectedFolder.startsWith(`${path}/`) ? '' : s.selectedFolder,
           }));
+          engineRef.current?.markMetadataDirty();
         }}
         onMoveNote={(note, folder) => void moveNote(note, folder)}
         onDuplicateNote={(note) => {
@@ -457,8 +518,14 @@ export default function App() {
             if (currentIdRef.current === note.id) go({ kind: 'home' });
           })();
         }}
-        onTogglePinNote={(note) => setSettings((s) => ({ ...s, pinnedNotes: togglePinnedId(s.pinnedNotes, note.id) }))}
-        onTogglePinFolder={(path) => setSettings((s) => ({ ...s, pinnedFolders: togglePinnedId(s.pinnedFolders, path) }))}
+        onTogglePinNote={(note) => {
+          setSettings((s) => ({ ...s, pinnedNotes: togglePinnedId(s.pinnedNotes, note.id) }));
+          engineRef.current?.markMetadataDirty();
+        }}
+        onTogglePinFolder={(path) => {
+          setSettings((s) => ({ ...s, pinnedFolders: togglePinnedId(s.pinnedFolders, path) }));
+          engineRef.current?.markMetadataDirty();
+        }}
         onSetSectionColor={(path, color) => {
           setSettings((s) => {
             const next = { ...s.sectionColors };
@@ -466,6 +533,7 @@ export default function App() {
             else next[path] = color;
             return { ...s, sectionColors: next };
           });
+          engineRef.current?.markMetadataDirty();
         }}
         onToggleFolder={(path) => {
           setSettings((s) => ({
@@ -610,8 +678,10 @@ export default function App() {
       {settingsOpen && (
         <SettingsModal
           github={github}
+          syncMessage={syncMessage}
           onClose={() => setSettingsOpen(false)}
           onSave={(next) => {
+            githubRef.current = next;
             setGithub(next);
             saveGithubSettings(next);
           }}
@@ -646,6 +716,7 @@ export default function App() {
                   ? replaceFolderPrefix(s.selectedFolder, from, dest)
                   : s.selectedFolder,
               }));
+              engineRef.current?.markMetadataDirty();
             }
             setFolderDialog(null);
           }}
@@ -660,14 +731,28 @@ export default function App() {
             if (!note) return;
             const next = notes.map((n) => (n.id === note.id ? resolveConflictKeepLocal(n, conflict.remoteSha) : n));
             await persistNow(next);
-            setConflicts((list) => list.filter((c) => c.noteId !== conflict.noteId));
+            setConflicts((list) => {
+              const remaining = list.filter((c) => c.noteId !== conflict.noteId);
+              if (!remaining.length) {
+                engineRef.current?.clearConflicts();
+                void syncNow();
+              }
+              return remaining;
+            });
           }}
           onKeepRemote={async (conflict) => {
             const note = notes.find((n) => n.id === conflict.noteId);
             if (!note) return;
             const next = notes.map((n) => (n.id === note.id ? resolveConflictKeepRemote(n, conflict) : n));
             await persistNow(next);
-            setConflicts((list) => list.filter((c) => c.noteId !== conflict.noteId));
+            setConflicts((list) => {
+              const remaining = list.filter((c) => c.noteId !== conflict.noteId);
+              if (!remaining.length) {
+                engineRef.current?.clearConflicts();
+                void syncNow();
+              }
+              return remaining;
+            });
           }}
           onKeepBoth={async (conflict) => {
             const note = notes.find((n) => n.id === conflict.noteId);
@@ -675,7 +760,14 @@ export default function App() {
             const copy = createNote(`${note.title} (local)`, notes, note.body, note.folder);
             const resolved = resolveConflictKeepRemote(note, conflict);
             await persistNow([...notes.map((n) => (n.id === note.id ? resolved : n)), copy]);
-            setConflicts((list) => list.filter((c) => c.noteId !== conflict.noteId));
+            setConflicts((list) => {
+              const remaining = list.filter((c) => c.noteId !== conflict.noteId);
+              if (!remaining.length) {
+                engineRef.current?.clearConflicts();
+                void syncNow();
+              }
+              return remaining;
+            });
           }}
         />
       )}
@@ -1228,6 +1320,7 @@ function FolderModal(props: {
 
 function SettingsModal(props: {
   github: GithubSettings;
+  syncMessage: string;
   onClose: () => void;
   onSave: (settings: GithubSettings) => void;
   onSync: () => void;
@@ -1239,10 +1332,10 @@ function SettingsModal(props: {
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h3>Sincronizar con GitHub</h3>
         <p className="settings-help">
-          Las notas viven primero en este navegador. Si quieres una copia privada, crea un repositorio
-          vacío en GitHub (por ejemplo <code>notas-privadas</code>), márcalo como privado y genera un
-          token fine-grained solo para ese repo, con permiso <strong>Contents: Read and write</strong>.
-          El token se guarda únicamente en este dispositivo y solo se envía a api.github.com.
+          Las notas viven primero en este navegador. Para una copia privada, usa un repositorio
+          distinto (por ejemplo <code>notas-privadas</code>) y un token fine-grained con permiso
+          <strong> Contents: Read and write</strong>. El token se queda en este dispositivo.
+          La sincronización automática mantiene notas, secciones, colores y Destacadas al día.
         </p>
         <div className="settings-form">
           <label className="hint">Repositorio (owner/repo)</label>
@@ -1252,9 +1345,27 @@ function SettingsModal(props: {
           <label className="hint">Token personal</label>
           <input className="field" type="password" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} placeholder="github_pat_…" />
         </div>
+        <label className="toggle-row">
+          <input
+            type="checkbox"
+            checked={form.autoSync}
+            onChange={(e) => setForm({ ...form, autoSync: e.target.checked })}
+          />
+          <span>Sincronización automática</span>
+        </label>
+        {props.syncMessage ? <p className="hint">{props.syncMessage}</p> : null}
         <div className="modal-actions">
           <button className="text-btn" onClick={props.onExportAll}>Exportar .zip</button>
           <button className="text-btn" onClick={props.onClose}>Cerrar</button>
+          <button
+            className="text-btn"
+            onClick={() => {
+              props.onSave(form);
+              props.onSync();
+            }}
+          >
+            Sincronizar ahora
+          </button>
           <button
             className="primary"
             onClick={() => {
@@ -1262,7 +1373,7 @@ function SettingsModal(props: {
               props.onSync();
             }}
           >
-            Guardar y sincronizar
+            Guardar
           </button>
         </div>
       </div>

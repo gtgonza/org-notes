@@ -545,6 +545,24 @@ button {
   gap: 0.06rem;
 }
 
+.sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+  font-size: 0.92rem;
+}
+
+.toggle-row input {
+  accent-color: var(--accent);
+}
+
 .note-heading-row {
   display: flex;
   align-items: center;
@@ -1041,9 +1059,15 @@ html.dark .overlay { background: rgba(0, 0, 0, 0.46); }
 
 .modal-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.4rem;
   margin-top: 0.85rem;
+}
+
+.modal-actions .text-btn,
+.modal-actions .primary {
+  white-space: nowrap;
 }
 
 .primary {

@@ -78,6 +78,16 @@ export interface GithubSettings {
   repo: string;
   branch: string;
   token: string;
+  autoSync: boolean;
+}
+
+export interface OrgNotesMetadata {
+  version: 1;
+  updated: string;
+  sectionColors: Record<string, string>;
+  pinnedNotes: string[];
+  pinnedFolders: string[];
+  emptyFolders: string[];
 }
 
 export interface SyncConflict {
@@ -92,7 +102,7 @@ export interface SyncConflict {
   remoteFolder: string | null;
 }
 
-export type SyncStatus = 'idle' | 'syncing' | 'ok' | 'error' | 'conflict' | 'offline';
+export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'conflict' | 'error';
 
 export interface AppSettings {
   theme: Theme;

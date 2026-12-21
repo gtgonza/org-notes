@@ -605,8 +605,11 @@ function RowMenu(props: { children: ReactNode; onClose: () => void }) {
 
 function syncLabel(status: SyncStatus, message: string) {
   if (message) return message;
-  if (status === 'ok') return 'Al día';
+  if (status === 'synced') return 'Al día';
   if (status === 'offline') return 'Sin conexión';
+  if (status === 'syncing') return 'Sincronizando…';
+  if (status === 'conflict') return 'Hay conflictos';
+  if (status === 'error') return 'Error al sincronizar';
   return '';
 }
 
