@@ -146,6 +146,85 @@ describe('math and render', () => {
   });
 });
 
+const ENAP_LIST = `- La propuesta debe compatibilizar cuatro objetivos que deben coexistir a lo largo del ciclo de negocios de la empresa:
+    1. Mantener la sostenibilidad financiera de largo plazo.
+    2. Preservar clasificaciones de riesgo internacionales en categoría de grado de inversión.
+    3. Financiar adecuadamente la continuidad operacional y el desarrollo del negocio.
+    4. Generar retornos sostenibles y predecibles para el Estado de Chile.
+- Parámetros propuestos:
+  - Liquidez: caja mínima de US$ 400 millones.
+  - Apalancamiento: deuda financiera EBITDA 2,0x a 2,5x.
+- Objetivo de preservación del grado de inversión: constituye uno de los principales objetivos financieros de ENAP.
+  - La política financiera deberá gestionarse...`;
+
+function render(body: string, foldedLines: number[] = []) {
+  return renderMarkdown(body, {
+    notes: [],
+    foldedLines,
+    globalFold: 'all',
+  });
+}
+
+describe('nested markdown lists', () => {
+  it('nests bullets inside bullets with a fold chevron on the parent', () => {
+    const html = render('- padre\n  - hijo\n  - otro\n- hermano');
+    expect(html).toContain('<ul>');
+    expect(html).toMatch(/<li class="has-children"[^>]*>[\s\S]*padre[\s\S]*<ul>[\s\S]*hijo[\s\S]*otro[\s\S]*<\/ul>/);
+    expect(html).toContain('data-action="toggle-fold"');
+    expect(html).toContain('hermano');
+    expect(html.match(/<ul>/g)?.length).toBe(2);
+  });
+
+  it('renders the ENAP numbered sublists inside their parent bullets', () => {
+    const html = render(ENAP_LIST);
+    expect(html).toContain('cuatro objetivos');
+    expect(html).toMatch(/<li class="has-children"[^>]*>[\s\S]*cuatro objetivos[\s\S]*<ol>[\s\S]*sostenibilidad financiera[\s\S]*Estado de Chile[\s\S]*<\/ol>/);
+    expect(html).toMatch(/Parámetros propuestos:[\s\S]*<ul>[\s\S]*Liquidez[\s\S]*Apalancamiento[\s\S]*<\/ul>/);
+    expect(html).toContain('La política financiera deberá gestionarse');
+    expect((html.match(/<ol>/g) ?? []).length).toBe(1);
+    expect((html.match(/toggle-fold/g) ?? []).length).toBe(3);
+  });
+
+  it('supports mixed markers, tabs, checkboxes, and deeper nesting', () => {
+    const html = render('- uno\n\t* dos\n\t\t+ [ ] tres\n    1. cuatro\n        - cinco');
+    expect(html).toContain('<ul>');
+    expect(html).toContain('<ol>');
+    expect(html).toContain('class="task');
+    expect(html).toContain('cinco');
+    expect(html).toMatch(/uno[\s\S]*<ul>[\s\S]*dos[\s\S]*<ul>[\s\S]*tres/);
+    expect(html).toMatch(/cuatro[\s\S]*<ul>[\s\S]*cinco/);
+  });
+
+  it('hides nested items and shows a count badge when a parent list line is folded', () => {
+    const html = render('- padre\n  - hijo\n  - otro', [0]);
+    expect(html).toContain('folded');
+    expect(html).toContain('fold-badge');
+    expect(html).toContain('>2<');
+    expect(html).not.toContain('hijo');
+    expect(html).not.toContain('otro');
+  });
+
+  it('keeps standard blockquotes and folds > toggle blocks with indented children', () => {
+    const quote = render('> cita uno\n> cita dos');
+    expect(quote).toContain('<blockquote>');
+    expect(quote).toContain('cita uno cita dos');
+    expect(quote).not.toContain('toggle-block');
+
+    const open = render('> Detalle\n  línea interna\n  - subítem');
+    expect(open).toContain('toggle-block');
+    expect(open).toContain('Detalle');
+    expect(open).toContain('línea interna');
+    expect(open).toContain('subítem');
+    expect(open).toContain('toggle-fold');
+
+    const closed = render('> Detalle\n  línea interna\n  - subítem', [0]);
+    expect(closed).toContain('toggle-block folded');
+    expect(closed).toContain('fold-badge');
+    expect(closed).not.toContain('línea interna');
+    expect(closed).not.toContain('subítem');
+  });
+});
+
 describe('frontmatter and slug', () => {
   it('roundtrips note files', () => {
     const raw = serializeNoteFile({ title: 'Guía rápida', updated: '2026-01-01' }, '# Guía rápida\n');

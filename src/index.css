@@ -27,10 +27,10 @@
   --rail-w: 68px;
   --measure: min(62rem, 100%);
   --note-pad-x: 48px;
-  --note-read-width: 920px;
-  --note-read-pad-x: clamp(24px, 6vw, 80px);
+  --note-read-width: 1160px;
+  --note-read-pad-x: clamp(18px, 3vw, 40px);
   --note-split-pad-x: clamp(20px, 3vw, 44px);
-  --note-mobile-pad-x: 22px;
+  --note-mobile-pad-x: 18px;
   --editor-size: 1.09375rem;
   --editor-leading: 1.9;
   --editor-row: calc(var(--editor-size) * var(--editor-leading));
@@ -1112,10 +1112,99 @@ html.dark .pill.active {
   margin: 0.68rem 0;
 }
 
-.preview ul, .preview ol { padding-left: 1.2rem; }
+.preview ul, .preview ol { padding-left: 2.05rem; }
 .preview ul { list-style: disc; }
+.preview ul ul { list-style: circle; }
+.preview ul ul ul { list-style: square; }
 .preview ol { list-style: decimal; }
-.preview li.task { list-style: none; margin-left: -1.2rem; display: flex; gap: 0.5rem; align-items: flex-start; }
+.preview li > ul,
+.preview li > ol {
+  margin: 0.28rem 0 0.18rem;
+  padding-left: 2.05rem;
+}
+.preview li.has-children {
+  position: relative;
+}
+.preview li.folded {
+  text-align: left;
+}
+.preview li > .list-fold,
+.preview .toggle-head .fold-btn {
+  width: 1.2rem;
+  height: 1.35rem;
+  color: var(--muted);
+}
+.preview li > .list-fold {
+  position: absolute;
+  left: -2.05rem;
+  top: 0.22rem;
+  margin: 0;
+}
+.preview .toggle-head .fold-btn {
+  margin: 0.12rem 0 0;
+}
+.preview li.task {
+  list-style: none;
+  margin-left: -1.15rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+.preview li.task.has-children > .list-fold {
+  left: -0.95rem;
+}
+.preview li.task > ul,
+.preview li.task > ol,
+.preview li.task > .fold-badge,
+.preview li.task > .fold-ellipsis {
+  flex: 1 0 100%;
+  margin-left: 1.7rem;
+}
+.preview .fold-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  margin-left: 0.4rem;
+  padding: 0 0.32rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--paper-2) 88%, var(--line));
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  vertical-align: 0.08em;
+}
+.preview .fold-ellipsis {
+  margin-left: 0.28rem;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+}
+.preview li.folded > ul,
+.preview li.folded > ol {
+  display: none;
+}
+.preview .toggle-block {
+  margin: 0.68rem 0;
+}
+.preview .toggle-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.28rem;
+}
+.preview .toggle-title {
+  flex: 1;
+  min-width: 0;
+}
+.preview .toggle-body {
+  margin: 0.28rem 0 0 1.45rem;
+}
+.preview .toggle-block.folded .toggle-body {
+  display: none;
+}
 .preview blockquote {
   border-left: 2px solid var(--line);
   padding-left: 0.85rem;

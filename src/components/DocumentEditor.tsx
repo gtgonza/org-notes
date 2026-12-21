@@ -4,6 +4,7 @@ import { dateQueryAt, filterDateShortcuts, todayIso } from '../lib/dates';
 import {
   applyDueDateAtCursor,
   applyWikilinkAtCursor,
+  backspaceListInDocument,
   continueListInDocument,
   indentListsInDocument,
   lineAtOffset,
@@ -246,6 +247,14 @@ export function DocumentEditor(props: {
       if (continued) {
         e.preventDefault();
         commit(continued.body, continued.start);
+      }
+      return;
+    }
+    if (e.key === 'Backspace' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const edited = backspaceListInDocument(props.body, start, end);
+      if (edited) {
+        e.preventDefault();
+        commit(edited.body, edited.start);
       }
     }
   };
