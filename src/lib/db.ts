@@ -1,4 +1,4 @@
-import type { AppSettings, Folder, GithubSettings, Note } from '../types';
+import type { AppSettings, Folder, Note } from '../types';
 import { normalizeNote } from './notes';
 import { normalizeFolder } from './paths';
 
@@ -122,7 +122,7 @@ export async function setMeta(key: string, value: unknown): Promise<void> {
 }
 
 const SETTINGS_KEY = 'org-notes-settings';
-const GITHUB_KEY = 'org-notes-github';
+const WORKSPACE_UPDATED_KEY = 'org-notes-workspace-updated';
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
@@ -162,22 +162,18 @@ export function saveAppSettings(settings: AppSettings): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
-export function loadGithubSettings(): GithubSettings {
+export function loadWorkspaceUpdated(): string {
   try {
-    const raw = localStorage.getItem(GITHUB_KEY);
-    if (!raw) return { repo: '', branch: 'main', token: '', autoSync: true };
-    const parsed = JSON.parse(raw) as GithubSettings;
-    return {
-      repo: parsed.repo ?? '',
-      branch: parsed.branch || 'main',
-      token: parsed.token ?? '',
-      autoSync: parsed.autoSync !== false,
-    };
+    return localStorage.getItem(WORKSPACE_UPDATED_KEY) || new Date().toISOString();
   } catch {
-    return { repo: '', branch: 'main', token: '', autoSync: true };
+    return new Date().toISOString();
   }
 }
 
-export function saveGithubSettings(settings: GithubSettings): void {
-  localStorage.setItem(GITHUB_KEY, JSON.stringify(settings));
+export function saveWorkspaceUpdated(updated: string): void {
+  try {
+    localStorage.setItem(WORKSPACE_UPDATED_KEY, updated);
+  } catch {
+    // Ignore storage failures in private mode.
+  }
 }

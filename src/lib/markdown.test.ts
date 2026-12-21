@@ -8,7 +8,6 @@ import { collectTodos, toggleTodoOnLine } from './todos';
 import { searchNotes } from './search';
 import { renderMath } from './math';
 import { renderMarkdown } from './render';
-import { planSync } from './sync';
 import { parseFrontmatter, serializeNoteFile } from './frontmatter';
 import { slugify } from './slug';
 import type { Note } from '../types';
@@ -157,91 +156,3 @@ describe('frontmatter and slug', () => {
   });
 });
 
-describe('sync planning', () => {
-  it('pulls remote-only notes and pushes local-only notes', () => {
-    const local = [
-      note({
-        id: 'nueva',
-        title: 'Nueva',
-        body: '# Nueva\n',
-        githubSha: null,
-        lastSyncedBody: null,
-        lastSyncedTitle: null,
-        dirty: true,
-      }),
-    ];
-    const remote = [
-      {
-        slug: 'remota',
-        folder: '',
-        path: 'remota.md',
-        sha: 'abc',
-        title: 'Remota',
-        body: '# Remota\n',
-        updated: null,
-        created: null,
-      },
-    ];
-    const plan = planSync(local, remote);
-    expect(plan.pull.map((n) => n.slug)).toEqual(['remota']);
-    expect(plan.push.map((n) => n.slug)).toEqual(['nueva']);
-    expect(plan.conflicts).toHaveLength(0);
-  });
-
-  it('detects conflicts when both sides changed', () => {
-    const local = [
-      note({
-        id: 'inbox',
-        title: 'Inbox',
-        body: '# Inbox\nlocal\n',
-        githubSha: 'old',
-        lastSyncedBody: '# Inbox\nbase\n',
-        dirty: true,
-      }),
-    ];
-    const remote = [
-      {
-        slug: 'inbox',
-        folder: '',
-        path: 'inbox.md',
-        sha: 'new',
-        title: 'Inbox',
-        body: '# Inbox\nremoto\n',
-        updated: null,
-        created: null,
-      },
-    ];
-    const plan = planSync(local, remote);
-    expect(plan.conflicts).toHaveLength(1);
-    expect(plan.conflicts[0].localBody).toContain('local');
-    expect(plan.conflicts[0].remoteBody).toContain('remoto');
-  });
-
-  it('does not drop local edits when remote is unchanged', () => {
-    const local = [
-      note({
-        id: 'inbox',
-        title: 'Inbox',
-        body: '# Inbox\neditado\n',
-        githubSha: 'same',
-        lastSyncedBody: '# Inbox\nbase\n',
-        dirty: true,
-      }),
-    ];
-    const remote = [
-      {
-        slug: 'inbox',
-        folder: '',
-        path: 'inbox.md',
-        sha: 'same',
-        title: 'Inbox',
-        body: '# Inbox\nbase\n',
-        updated: null,
-        created: null,
-      },
-    ];
-    const plan = planSync(local, remote);
-    expect(plan.push).toHaveLength(1);
-    expect(plan.conflicts).toHaveLength(0);
-  });
-});

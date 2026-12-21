@@ -2,10 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppSettings,
   Folder,
-  GithubSettings,
   GlobalFold,
   Note,
-  SyncConflict,
   SyncStatus,
   Theme,
   ViewMode,
@@ -15,17 +13,17 @@ import {
   getMeta,
   loadAppSettings,
   loadFolders,
-  loadGithubSettings,
   loadNotes,
+  loadWorkspaceUpdated,
   saveAppSettings,
   saveFolders,
-  saveGithubSettings,
   saveNote,
   saveNotes,
+  saveWorkspaceUpdated,
   setMeta,
 } from './lib/db';
 import { starterFolders, starterNotes } from './lib/starter';
-import { appendInboxEntry, createNote, findInbox, findNoteByRoute, liveNotes, touchNote } from './lib/notes';
+import { appendInboxEntry, createNote, findInbox, findNoteByRoute, liveNotes, nowIso, touchNote } from './lib/notes';
 import {
   discardDraftNotes,
   draftsToDiscard,
@@ -67,10 +65,20 @@ import {
 } from './lib/undoDelete';
 import { renderMarkdown } from './lib/render';
 import { exportAllZip, exportNoteMarkdown } from './lib/export';
-import { AutoSyncEngine, formatSyncStatus } from './lib/autoSync';
-import { metadataFromState } from './lib/orgNotesMeta';
-import { hasPendingLocalChanges, resolveConflictKeepLocal, resolveConflictKeepRemote } from './lib/sync';
-import { loadSyncState } from './lib/syncState';
+import {
+  FirebaseSyncEngine,
+  formatCloudStatus,
+  metadataFromCloudState,
+  type FirebaseSyncState,
+} from './lib/firebaseSync';
+import {
+  clearSavedFirebaseConfig,
+  firebaseConfigSource,
+  parseFirebaseConfig,
+  resolveFirebaseConfig,
+  saveFirebaseConfig,
+  serializeFirebaseConfig,
+} from './lib/firebaseConfig';
 import { titleFromBody } from './lib/frontmatter';
 import {
   createFolder,
@@ -120,7 +128,6 @@ export default function App() {
   const [narrow, setNarrow] = useState(() => window.innerWidth <= 860);
   const [route, setRoute] = useState<Route>(parseRoute);
   const [settings, setSettings] = useState<AppSettings>(loadAppSettings);
-  const [github, setGithub] = useState<GithubSettings>(loadGithubSettings);
   const [query, setQuery] = useState('');
   const [tag, setTag] = useState<string | null>(null);
   const [folds, setFolds] = useState<Record<string, number[]>>({});
@@ -129,8 +136,8 @@ export default function App() {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
-  const [syncMessage, setSyncMessage] = useState('');
-  const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
+  const [syncMessage, setSyncMessage] = useState('Conectar nube');
+  const [cloudState, setCloudState] = useState<FirebaseSyncState | null>(null);
   const [undo, setUndo] = useState<DeleteUndo | null>(null);
   const saveTimer = useRef<number | null>(null);
   const undoTimer = useRef<number | null>(null);
@@ -138,14 +145,13 @@ export default function App() {
   const notesRef = useRef<Note[]>([]);
   const foldersRef = useRef<Folder[]>([]);
   const settingsRef = useRef<AppSettings>(settings);
-  const githubRef = useRef<GithubSettings>(github);
   const currentIdRef = useRef<string | null>(null);
-  const engineRef = useRef<AutoSyncEngine | null>(null);
+  const engineRef = useRef<FirebaseSyncEngine | null>(null);
   const applyingRemote = useRef(false);
+  const metadataUpdatedRef = useRef(loadWorkspaceUpdated());
   notesRef.current = notes;
   foldersRef.current = folders;
   settingsRef.current = settings;
-  githubRef.current = github;
 
   const current = useMemo(() => {
     if (route.kind !== 'note') return null;
@@ -205,7 +211,7 @@ export default function App() {
         let nextDrafts = draftState;
         for (const note of leftover) {
           nextDrafts = forgetDraft(nextDrafts, note.id);
-          if (!note.githubSha) await deleteNoteRecord(note.id);
+          if (!note.githubSha && !note.lastSyncedUpdated) await deleteNoteRecord(note.id);
         }
         saveDraftState(nextDrafts);
         stored = discardDraftNotes(stored, leftover);
@@ -237,6 +243,14 @@ export default function App() {
     engineRef.current?.notifyStructuralChange();
   }, []);
 
+  const bumpWorkspaceMetadata = useCallback(() => {
+    const stamp = nowIso();
+    metadataUpdatedRef.current = stamp;
+    saveWorkspaceUpdated(stamp);
+    if (applyingRemote.current) return;
+    engineRef.current?.markMetadataDirty();
+  }, []);
+
   const persist = useCallback((next: Note) => {
     setNotes((prev) => {
       const updated = prev.map((n) => (n.id === next.id ? next : n));
@@ -266,7 +280,7 @@ export default function App() {
     let nextState = state;
     for (const note of discarded) {
       nextState = forgetDraft(nextState, note.id);
-      if (!note.githubSha) await deleteNoteRecord(note.id);
+      if (!note.githubSha && !note.lastSyncedUpdated) await deleteNoteRecord(note.id);
     }
     saveDraftState(nextState);
     const next = discardDraftNotes(notesRef.current, discarded);
@@ -372,29 +386,30 @@ export default function App() {
     setSettings((s) => ({ ...s, selectedFolder: folder }));
   }, [folders, notes, persistFolders, persistNow]);
 
-  const syncNow = useCallback(async () => {
-    if (!githubRef.current.repo || !githubRef.current.token) {
-      setSettingsOpen(true);
-      return;
-    }
-    await engineRef.current?.syncNow();
+  const openCloudSettings = useCallback(() => {
+    setSettingsOpen(true);
   }, []);
 
   useEffect(() => {
     if (!ready) return;
-    const engine = new AutoSyncEngine({
+    const engine = new FirebaseSyncEngine({
       getSnapshot: () => {
         const drafts = loadDraftState();
         const skipNoteIds = drafts.ids.filter((id) => !drafts.touched.includes(id));
         return {
           notes: notesRef.current,
           folders: foldersRef.current,
-          metadata: metadataFromState(settingsRef.current, foldersRef.current, notesRef.current),
-          github: githubRef.current,
+          metadata: metadataFromCloudState(
+            settingsRef.current,
+            foldersRef.current,
+            notesRef.current,
+            metadataUpdatedRef.current,
+          ),
           skipNoteIds,
+          activeNoteId: currentIdRef.current,
         };
       },
-      applyResult: async (result) => {
+      applyRemote: async (result) => {
         applyingRemote.current = true;
         try {
           setNotes(result.notes);
@@ -403,6 +418,8 @@ export default function App() {
           setFolders(result.folders);
           foldersRef.current = result.folders;
           await saveFolders(result.folders);
+          metadataUpdatedRef.current = result.metadata.updated;
+          saveWorkspaceUpdated(result.metadata.updated);
           setSettings((current) => ({
             ...current,
             sectionColors: result.metadata.sectionColors,
@@ -414,33 +431,22 @@ export default function App() {
         }
       },
       onState: (state) => {
+        setCloudState(state);
         setSyncStatus(state.status);
-        setSyncMessage(formatSyncStatus(state));
-        setConflicts(state.conflicts);
+        setSyncMessage(formatCloudStatus(state, 'sidebar'));
       },
       isOnline: () => navigator.onLine,
     });
     engineRef.current = engine;
     engine.start();
-    if (hasPendingLocalChanges(notesRef.current, foldersRef.current, loadSyncState().metadataDirty)) {
-      engine.notifyLocalChange();
-    }
 
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') engine.notifyFocus();
-    };
-    const onFocus = () => engine.notifyFocus();
     const onOnline = () => engine.notifyOnline();
     const onOffline = () => engine.notifyOffline();
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', onFocus);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     if (!navigator.onLine) engine.notifyOffline();
 
     return () => {
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       engine.stop();
@@ -553,7 +559,7 @@ export default function App() {
             collapsedFolders: dropFolderList(s.collapsedFolders, path),
             selectedFolder: s.selectedFolder === path || s.selectedFolder.startsWith(`${path}/`) ? '' : s.selectedFolder,
           }));
-          engineRef.current?.markMetadataDirty();
+          bumpWorkspaceMetadata();
         }}
         onMoveNote={(note, folder) => void moveNote(note, folder)}
         onDuplicateNote={(note) => {
@@ -578,11 +584,11 @@ export default function App() {
         }}
         onTogglePinNote={(note) => {
           setSettings((s) => ({ ...s, pinnedNotes: togglePinnedId(s.pinnedNotes, note.id) }));
-          engineRef.current?.markMetadataDirty();
+          bumpWorkspaceMetadata();
         }}
         onTogglePinFolder={(path) => {
           setSettings((s) => ({ ...s, pinnedFolders: togglePinnedId(s.pinnedFolders, path) }));
-          engineRef.current?.markMetadataDirty();
+          bumpWorkspaceMetadata();
         }}
         onSetSectionColor={(path, color) => {
           setSettings((s) => {
@@ -591,7 +597,7 @@ export default function App() {
             else next[path] = color;
             return { ...s, sectionColors: next };
           });
-          engineRef.current?.markMetadataDirty();
+          bumpWorkspaceMetadata();
         }}
         onToggleFolder={(path) => {
           setSettings((s) => ({
@@ -614,7 +620,7 @@ export default function App() {
         }}
         onTheme={() => setSettings((s) => ({ ...s, theme: s.theme === 'light' ? 'dark' : 'light' }))}
         onSettings={() => setSettingsOpen(true)}
-        onSync={() => void syncNow()}
+        onSync={openCloudSettings}
       />
 
       <main className="main">
@@ -802,16 +808,24 @@ export default function App() {
 
       {settingsOpen && (
         <SettingsModal
-          github={github}
-          syncMessage={syncMessage}
+          cloudState={cloudState}
           onClose={() => setSettingsOpen(false)}
-          onSave={(next) => {
-            githubRef.current = next;
-            setGithub(next);
-            saveGithubSettings(next);
-            if (next.repo.trim() && next.token.trim()) void engineRef.current?.syncNow();
+          onSignIn={async () => {
+            await engineRef.current?.signInWithGoogle();
           }}
-          onSync={() => void syncNow()}
+          onSignOut={async () => {
+            await engineRef.current?.signOutUser();
+          }}
+          onSaveConfig={async (configText) => {
+            const parsed = parseFirebaseConfig(configText);
+            if (!parsed) throw new Error('No se pudo leer la configuración de Firebase.');
+            saveFirebaseConfig(parsed);
+            await engineRef.current?.reloadConfig();
+          }}
+          onClearConfig={async () => {
+            clearSavedFirebaseConfig();
+            await engineRef.current?.reloadConfig();
+          }}
           onExportAll={() => void exportAllZip(notes)}
         />
       )}
@@ -842,61 +856,13 @@ export default function App() {
                   ? replaceFolderPrefix(s.selectedFolder, from, dest)
                   : s.selectedFolder,
               }));
-              engineRef.current?.markMetadataDirty();
+              bumpWorkspaceMetadata();
             }
             setFolderDialog(null);
           }}
         />
       )}
 
-      {conflicts.length > 0 && (
-        <ConflictModal
-          conflicts={conflicts}
-          onKeepLocal={async (conflict) => {
-            const note = notes.find((n) => n.id === conflict.noteId);
-            if (!note) return;
-            const next = notes.map((n) => (n.id === note.id ? resolveConflictKeepLocal(n, conflict.remoteSha) : n));
-            await persistNow(next);
-            setConflicts((list) => {
-              const remaining = list.filter((c) => c.noteId !== conflict.noteId);
-              if (!remaining.length) {
-                engineRef.current?.clearConflicts();
-                void syncNow();
-              }
-              return remaining;
-            });
-          }}
-          onKeepRemote={async (conflict) => {
-            const note = notes.find((n) => n.id === conflict.noteId);
-            if (!note) return;
-            const next = notes.map((n) => (n.id === note.id ? resolveConflictKeepRemote(n, conflict) : n));
-            await persistNow(next);
-            setConflicts((list) => {
-              const remaining = list.filter((c) => c.noteId !== conflict.noteId);
-              if (!remaining.length) {
-                engineRef.current?.clearConflicts();
-                void syncNow();
-              }
-              return remaining;
-            });
-          }}
-          onKeepBoth={async (conflict) => {
-            const note = notes.find((n) => n.id === conflict.noteId);
-            if (!note) return;
-            const copy = createNote(`${note.title} (local)`, notes, note.body, note.folder);
-            const resolved = resolveConflictKeepRemote(note, conflict);
-            await persistNow([...notes.map((n) => (n.id === note.id ? resolved : n)), copy]);
-            setConflicts((list) => {
-              const remaining = list.filter((c) => c.noteId !== conflict.noteId);
-              if (!remaining.length) {
-                engineRef.current?.clearConflicts();
-                void syncNow();
-              }
-              return remaining;
-            });
-          }}
-        />
-      )}
     </div>
   );
 }
@@ -1588,92 +1554,131 @@ function FolderModal(props: {
 }
 
 function SettingsModal(props: {
-  github: GithubSettings;
-  syncMessage: string;
+  cloudState: FirebaseSyncState | null;
   onClose: () => void;
-  onSave: (settings: GithubSettings) => void;
-  onSync: () => void;
+  onSignIn: () => Promise<void>;
+  onSignOut: () => Promise<void>;
+  onSaveConfig: (configText: string) => Promise<void>;
+  onClearConfig: () => Promise<void>;
   onExportAll: () => void;
 }) {
-  const [form, setForm] = useState(props.github);
+  const configured = Boolean(resolveFirebaseConfig());
+  const source = firebaseConfigSource();
+  const [configOpen, setConfigOpen] = useState(!configured);
+  const [configText, setConfigText] = useState(() => {
+    const current = resolveFirebaseConfig();
+    return current ? serializeFirebaseConfig(current) : '';
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const signedIn = Boolean(props.cloudState?.signedIn);
+  const status = props.cloudState ? formatCloudStatus(props.cloudState, 'settings') : 'Conectar nube';
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo completar la acción.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="overlay" onClick={props.onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Sincronizar con GitHub</h3>
+        <h3>Sincronización en la nube (Firebase)</h3>
         <p className="settings-help">
-          Las notas viven primero en este navegador. Para una copia privada, usa un repositorio
-          distinto (por ejemplo <code>notas-privadas</code>) y un token fine-grained con permiso
-          <strong> Contents: Read and write</strong>. El token se queda en este dispositivo.
-          La sincronización automática mantiene notas, secciones, colores y Destacadas al día.
+          Las notas siguen viviendo primero en este navegador. Con Google y Firebase se sincronizan
+          al instante entre Windows, Mac y iPhone, también sin conexión. Si la misma nota cambia
+          en dos sitios, gana la edición más reciente.
         </p>
-        <div className="settings-form">
-          <label className="hint">Repositorio (owner/repo)</label>
-          <input className="field" value={form.repo} onChange={(e) => setForm({ ...form, repo: e.target.value })} placeholder="gtgonza/notas-privadas" />
-          <label className="hint">Rama</label>
-          <input className="field" value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} placeholder="main" />
-          <label className="hint">Token personal</label>
-          <input className="field" type="password" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} placeholder="github_pat_…" />
-        </div>
-        <label className="toggle-row">
-          <input
-            type="checkbox"
-            checked={form.autoSync}
-            onChange={(e) => setForm({ ...form, autoSync: e.target.checked })}
-          />
-          <span>Sincronización automática</span>
-        </label>
-        {props.syncMessage ? <p className="hint">{props.syncMessage}</p> : null}
+
+        {!configured && (
+          <p className="hint">Pega tu <code>firebaseConfig</code> en Configuración de Firebase para conectar la nube.</p>
+        )}
+
+        {configured && !signedIn && (
+          <div className="cloud-panel">
+            <p className="settings-help">Inicia sesión con Google para sincronizar notas, secciones y Destacadas en todos tus dispositivos.</p>
+            <button className="primary google-signin" disabled={busy} onClick={() => void run(props.onSignIn)}>
+              Iniciar sesión con Google
+            </button>
+          </div>
+        )}
+
+        {configured && signedIn && (
+          <div className="cloud-panel">
+            <p className="cloud-account">
+              <strong>{props.cloudState?.user?.displayName || 'Cuenta de Google'}</strong>
+              {props.cloudState?.user?.email ? <span>{props.cloudState.user.email}</span> : null}
+            </p>
+            <p className={`cloud-status ${props.cloudState?.status ?? ''}`}>{status}</p>
+            <button className="text-btn" disabled={busy} onClick={() => void run(props.onSignOut)}>
+              Cerrar sesión
+            </button>
+          </div>
+        )}
+
+        {error ? <p className="hint cloud-error">{error}</p> : null}
+
+        <button
+          className="config-toggle"
+          type="button"
+          aria-expanded={configOpen}
+          onClick={() => setConfigOpen((open) => !open)}
+        >
+          Configuración de Firebase
+        </button>
+        {configOpen && (
+          <div className="settings-form">
+            {configured ? (
+              <p className="hint">
+                {source === 'saved'
+                  ? 'Hay una configuración guardada en este dispositivo.'
+                  : 'Firebase ya está configurado en la app.'}
+              </p>
+            ) : (
+              <p className="hint">Pega el JSON o el fragmento <code>const firebaseConfig = {'{ ... }'}</code> de Firebase Console.</p>
+            )}
+            <textarea
+              className="field config-input"
+              value={configText}
+              onChange={(e) => setConfigText(e.target.value)}
+              placeholder={'{\n  "apiKey": "...",\n  "authDomain": "...",\n  "projectId": "...",\n  "appId": "..."\n}'}
+              spellCheck={false}
+            />
+            <div className="config-actions">
+              <button
+                className="text-btn"
+                disabled={busy || !configText.trim()}
+                onClick={() => void run(async () => {
+                  await props.onSaveConfig(configText);
+                  setConfigText(serializeFirebaseConfig(parseFirebaseConfig(configText)!));
+                })}
+              >
+                Guardar configuración
+              </button>
+              <button
+                className="text-btn"
+                disabled={busy || source !== 'saved'}
+                onClick={() => void run(async () => {
+                  await props.onClearConfig();
+                  const next = resolveFirebaseConfig();
+                  setConfigText(next ? serializeFirebaseConfig(next) : '');
+                })}
+              >
+                Borrar configuración
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="modal-actions">
           <button className="text-btn" onClick={props.onExportAll}>Exportar .zip</button>
           <button className="text-btn" onClick={props.onClose}>Cerrar</button>
-          <button
-            className="text-btn"
-            onClick={() => {
-              props.onSave(form);
-            }}
-          >
-            Sincronizar ahora
-          </button>
-          <button
-            className="primary"
-            onClick={() => {
-              props.onSave(form);
-            }}
-          >
-            Guardar
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function ConflictModal(props: {
-  conflicts: SyncConflict[];
-  onKeepLocal: (conflict: SyncConflict) => void;
-  onKeepRemote: (conflict: SyncConflict) => void;
-  onKeepBoth: (conflict: SyncConflict) => void;
-}) {
-  const conflict = props.conflicts[0];
-  return (
-    <div className="overlay">
-      <div className="modal">
-        <h3>Conflicto en {conflict.title}</h3>
-        <p className="settings-help">
-          Esta nota cambió aquí y también en GitHub. Elige qué versión conservar. No se pierde nada en silencio.
-        </p>
-        <div className="conflict">
-          <strong>Local</strong>
-          <pre>{conflict.localBody.slice(0, 400)}</pre>
-        </div>
-        <div className="conflict">
-          <strong>Remoto</strong>
-          <pre>{conflict.remoteDeleted ? 'La nota se eliminó en GitHub.' : conflict.remoteBody.slice(0, 400)}</pre>
-        </div>
-        <div className="modal-actions">
-          <button className="text-btn" onClick={() => props.onKeepBoth(conflict)}>Conservar ambas</button>
-          <button className="text-btn" onClick={() => props.onKeepRemote(conflict)}>Quedarme con GitHub</button>
-          <button className="primary" onClick={() => props.onKeepLocal(conflict)}>Quedarme con lo local</button>
         </div>
       </div>
     </div>

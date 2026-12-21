@@ -74,7 +74,7 @@ export function discardDraftNotes(notes: Note[], discarded: Note[]): Note[] {
   const ids = new Set(discarded.map((note) => note.id));
   return notes.flatMap((note) => {
     if (!ids.has(note.id)) return [note];
-    if (note.githubSha) {
+    if (note.githubSha || note.lastSyncedUpdated) {
       return [{ ...note, deleted: true, dirty: true, updated: new Date().toISOString() }];
     }
     return [];

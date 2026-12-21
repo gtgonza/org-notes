@@ -32,7 +32,7 @@ import {
   undoToastLabel,
 } from './undoDelete';
 import { switcherItems } from './switcher';
-import { planSync } from './sync';
+import { mergeNote, noteToCloud } from './firestoreMerge';
 import { deleteFolder } from './folders';
 import type { AppSettings, Folder, Note } from '../types';
 
@@ -207,28 +207,19 @@ describe('undo delete and sync tombstones', () => {
       dirty: false,
     });
     const snapshot = snapshotNoteDelete(original, ['inbox']);
-    const deleted = { ...original, deleted: true, dirty: true };
+    const deleted = { ...original, deleted: true, dirty: true, updated: '2026-12-21T11:00:00.000Z' };
     expect(pendingDeleteHoldsSync(snapshot)).toBe(true);
     expect(undoToastLabel('note')).toBe('Nota eliminada · Deshacer');
 
-    const remote = [{
-      slug: 'inbox',
-      folder: '',
-      path: 'inbox.md',
-      sha: 'abc',
-      title: 'Inbox',
-      body: '# Inbox\n',
-      updated: null,
-      created: null,
-    }];
-    expect(planSync([deleted], remote).removeRemote.map((item) => item.id)).toEqual(['inbox']);
+    const remote = noteToCloud(original);
+    expect(mergeNote(deleted, remote).note?.deleted).toBe(true);
+    expect(mergeNote(deleted, remote).upload).toBe(true);
 
     const restored = restoreDeletedNote([deleted], snapshot, '2026-12-21T12:00:00.000Z');
     expect(restored[0]?.deleted).toBe(false);
     expect(restored[0]?.dirty).toBe(true);
     expect(restored[0]?.githubSha).toBe('abc');
-    expect(planSync(restored, remote).removeRemote).toHaveLength(0);
-    expect(planSync(restored, remote).conflicts).toHaveLength(0);
+    expect(mergeNote(restored[0], remote).note?.deleted).toBe(false);
   });
 
   it('restores a section, note folders, color and pin after delete', () => {

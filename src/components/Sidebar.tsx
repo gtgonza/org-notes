@@ -316,10 +316,9 @@ function SidebarExpanded(props: SidebarProps) {
           <IconSettings size={19} />
           <span>Ajustes</span>
         </button>
-        <button className="side-action" onClick={props.onSync} title="Sincronizar">
+        <button className="side-action" onClick={props.onSync} title="Sincronización en la nube">
           <IconSync size={19} />
-          <span>Sincronizar</span>
-          {syncLabel(props.syncStatus, props.syncMessage) ? <em>{syncLabel(props.syncStatus, props.syncMessage)}</em> : null}
+          <span>{syncLabel(props.syncStatus, props.syncMessage)}</span>
         </button>
       </div>
     </aside>
@@ -605,12 +604,11 @@ function RowMenu(props: { children: ReactNode; onClose: () => void }) {
 
 function syncLabel(status: SyncStatus, message: string) {
   if (message) return message;
-  if (status === 'synced') return 'Al día';
+  if (status === 'synced') return 'En tiempo real';
   if (status === 'offline') return 'Sin conexión';
   if (status === 'syncing') return 'Sincronizando…';
-  if (status === 'conflict') return 'Hay conflictos';
   if (status === 'error') return 'Error al sincronizar';
-  return '';
+  return 'Conectar nube';
 }
 
 function formatNoteDate(value: string) {
