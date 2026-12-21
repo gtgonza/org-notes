@@ -22,7 +22,8 @@ import {
   setMeta,
 } from './lib/db';
 import { starterFolders, starterNotes } from './lib/starter';
-import { appendInboxEntry, assignNoteSlugs, createNote, findInbox, findNoteByRoute, liveNotes, nowIso, touchNote } from './lib/notes';
+import { appendInboxEntry, assignNoteSlugs, createNote, findInbox, liveNotes, nowIso, touchNote } from './lib/notes';
+import { memoryAfterNavigation, rememberOpenNote, resolveOpenNote, type OpenNoteMemory } from './lib/openNote';
 import {
   discardDraftNotes,
   draftsToDiscard,
@@ -173,10 +174,14 @@ export default function App() {
   settingsRef.current = settings;
   dictionaryRef.current = dictionary;
 
+  // The open note is pinned by its stable id. Its slug follows the title while typing,
+  // so the route slug can lag behind; resolving by slug alone dropped the note (Backspace in the title).
+  const openNoteRef = useRef<OpenNoteMemory | null>(null);
   const current = useMemo(() => {
     if (route.kind !== 'note') return null;
-    return findNoteByRoute(notes, route.slug) ?? null;
+    return resolveOpenNote(notes, route.slug, openNoteRef.current) ?? null;
   }, [notes, route]);
+  openNoteRef.current = route.kind === 'note' && current ? rememberOpenNote(openNoteRef.current, current) : null;
   currentIdRef.current = current?.id ?? null;
 
   useEffect(() => {
@@ -202,7 +207,12 @@ export default function App() {
   const openCount = useMemo(() => openTodos(notes).length, [notes]);
 
   useEffect(() => {
-    const onHash = () => setRoute(parseRoute());
+    const onHash = () => {
+      const next = parseRoute();
+      // Real navigation: the URL decides which note is open.
+      openNoteRef.current = memoryAfterNavigation(notesRef.current, next.kind === 'note' ? next.slug : null);
+      setRoute(next);
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -410,7 +420,8 @@ export default function App() {
 
   const updateBody = useCallback(
     (note: Note, body: string) => {
-      const touched = touchNote(note, { body, title: titleFromBody(body, note.title) });
+      // Empty fallback: when the title heading is erased, the title becomes '' (shown as 'Sin título') and the slug falls back to the note's stable id, instead of keeping a stale title.
+      const touched = touchNote(note, { body, title: titleFromBody(body, '') });
       const drafts = loadDraftState();
       if (drafts.ids.includes(note.id) && (body !== note.body || !isUntouchedBlankDraft(touched))) {
         saveDraftState(markDraftTouched(drafts, note.id));
@@ -984,7 +995,7 @@ function NoteView(props: {
             <button className="icon-btn quiet mobile-only" onClick={props.onMenu} aria-label="Abrir barra lateral" title="Barra lateral">
               <IconMenu size={20} />
             </button>
-            <h2 title={note.title}>{note.title}</h2>
+            <h2 title={note.title}>{note.title || 'Sin título'}</h2>
           </div>
           <label
             className="section-chip note-section-chip"

@@ -208,7 +208,7 @@ function SidebarExpanded(props: SidebarProps) {
                   onClick={() => props.onOpenNote(note)}
                 >
                   <IconStar size={15} />
-                  <span>{note.title}</span>
+                  <span>{note.title || 'Sin título'}</span>
                 </button>
               ))}
             </div>
@@ -517,7 +517,7 @@ function NoteRow(props: {
       <button className={`note-item ${props.active ? 'active' : ''}`} onClick={props.onOpen}>
         <strong>
           {props.pinned && <IconStar size={15} />}
-          {props.note.title}
+          {props.note.title || 'Sin título'}
         </strong>
         <span>
           {props.showFolder ? `${sectionLabel(props.note.folder)} · ` : ''}
