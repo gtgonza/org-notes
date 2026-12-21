@@ -287,6 +287,10 @@ export const BlockMath = Node.create({
   },
 });
 
+function headingLineForNode(markdown: string, node: ProseNode, used: Set<number>): number {
+  return lineForText(markdown, node.textContent, used);
+}
+
 function headingFolded(level: number, line: number, folded: number[], globalFold: GlobalFold): boolean {
   return isHeadingFolded(
     { line, level, text: '', todo: null, raw: '' },
@@ -302,6 +306,34 @@ function buildFoldDecorations(doc: ProseNode, state: FoldPluginState): Decoratio
   const used = new Set<number>();
   const decorations: Decoration[] = [];
   const foldedLists = new Set(state.folded);
+  const foldedHeadings = new Set(state.folded);
+  let hideDeeperThan: number | null = null;
+  const headingLinesUsed = new Set<number>();
+
+  doc.forEach((node, offset) => {
+    if (state.globalFold === 'overview') {
+      if (!(node.type.name === 'heading' && Number(node.attrs.level) === 1)) {
+        decorations.push(Decoration.node(offset, offset + node.nodeSize, { class: 'is-folded-hidden' }));
+      }
+      return;
+    }
+    if (state.globalFold === 'contents') {
+      if (node.type.name !== 'heading') {
+        decorations.push(Decoration.node(offset, offset + node.nodeSize, { class: 'is-folded-hidden' }));
+      }
+      return;
+    }
+    if (node.type.name === 'heading') {
+      const level = Number(node.attrs.level ?? 1);
+      if (hideDeeperThan != null && level <= hideDeeperThan) hideDeeperThan = null;
+      const line = headingLineForNode(markdown, node, headingLinesUsed);
+      if (line >= 0 && foldedHeadings.has(line)) hideDeeperThan = level;
+      return;
+    }
+    if (hideDeeperThan != null) {
+      decorations.push(Decoration.node(offset, offset + node.nodeSize, { class: 'is-folded-hidden' }));
+    }
+  });
 
   doc.descendants((node, pos) => {
     if (node.type.name === 'heading') {
@@ -322,10 +354,24 @@ function buildFoldDecorations(doc: ProseNode, state: FoldPluginState): Decoratio
       return;
     }
 
+    if (node.type.name === 'bulletList' || node.type.name === 'orderedList' || node.type.name === 'taskList') {
+      const text = node.firstChild?.firstChild?.textContent ?? node.firstChild?.textContent ?? '';
+      const line = lineForText(markdown, text, new Set(used));
+      if (line >= 0 && hidden.has(line)) {
+        decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'is-folded-hidden', 'data-line': String(line) }));
+        return false;
+      }
+      return;
+    }
+
     if (node.type.name === 'listItem' || node.type.name === 'taskItem') {
       const text = node.firstChild?.textContent ?? node.textContent;
       const line = lineForText(markdown, text, used);
       const hasChildren = node.childCount > 1;
+      if (line >= 0 && hidden.has(line)) {
+        decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'is-folded-hidden', 'data-line': String(line) }));
+        return;
+      }
       if (line >= 0) {
         decorations.push(Decoration.node(pos, pos + node.nodeSize, { 'data-line': String(line) }));
       }

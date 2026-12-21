@@ -1642,7 +1642,7 @@ button.mobile-only,
     padding: 0.6rem 1.125rem 0.65rem;
   }
   .topbar h2 { font-size: 1.18rem; }
-  .toolbar { justify-content: flex-start; }
+  .toolbar { justify-content: flex-end; }
   .section-chip { margin-top: 0.2rem; }
   .fab {
     display: flex;
@@ -2183,7 +2183,7 @@ button.mobile-only,
   width: 100%;
   max-width: var(--note-read-width);
   margin-inline: auto;
-  padding-left: 1.5rem;
+  padding-left: 2.55rem;
 }
 
 .live-editor {
@@ -2239,7 +2239,7 @@ button.mobile-only,
 
 .live-editor ul,
 .live-editor ol {
-  padding-left: 1.45rem;
+  padding-left: 1.85rem;
 }
 
 .live-editor ul { list-style: disc; }
@@ -2280,7 +2280,7 @@ button.mobile-only,
 
 .live-editor .live-fold {
   position: absolute;
-  left: -1.4rem;
+  left: -1.55rem;
   top: 0.18rem;
   width: 1.15rem;
   height: 1.25rem;
@@ -2289,6 +2289,10 @@ button.mobile-only,
   font-size: 0.82rem;
   line-height: 1;
   z-index: 1;
+}
+
+.live-editor li > .live-fold {
+  left: -2.45rem;
 }
 
 .live-editor h1 .live-fold,
@@ -2458,6 +2462,7 @@ button.mobile-only,
 
 .header-menu-pop {
   min-width: 13.5rem;
+  max-width: calc(100vw - 1.25rem);
 }
 
 .tutorial-overlay {
@@ -2467,7 +2472,8 @@ button.mobile-only,
 
 .tutorial-modal {
   width: min(38rem, 100%);
-  max-height: min(86dvh, 46rem);
+  max-height: min(92dvh, 52rem);
+  padding-bottom: 1.15rem;
 }
 
 .tutorial-head {
@@ -2490,7 +2496,7 @@ button.mobile-only,
 }
 
 .tutorial-section {
-  padding: 0.7rem 0 0.15rem;
+  padding: 0.52rem 0 0.1rem;
   border-top: 1px solid var(--hairline);
 }
 
@@ -2529,6 +2535,10 @@ button.mobile-only,
 @media (max-width: 860px) {
   .tutorial-overlay {
     padding: 6vh 0.75rem 1rem;
+  }
+  .header-menu-pop {
+    right: 0;
+    left: auto;
   }
   .tutorial-modal {
     width: 100%;

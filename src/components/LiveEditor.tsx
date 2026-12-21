@@ -50,6 +50,19 @@ export function LiveEditor(props: {
     onTag: props.onTag,
     onToggleFold: props.onToggleFold,
   });
+  const applySuggestionRef = useRef<(title: string) => void>(() => {});
+  const applyDueDateRef = useRef<(iso: string) => void>(() => {});
+  const keyStateRef = useRef({
+    wikiOpen: false,
+    dateOpen: false,
+    pickingDate: false,
+    wikiIndex: 0,
+    dateIndex: 0,
+    suggestions: [] as ReturnType<typeof suggestNotes>,
+    dateOptions: [] as ReturnType<typeof filterDateShortcuts>,
+    query: null as ReturnType<typeof wikilinkQueryAt>,
+    dateQuery: null as ReturnType<typeof dateQueryAt>,
+  });
   foldRef.current = { folded: props.folded, globalFold: props.globalFold };
   handlersRef.current.onWiki = props.onWiki;
   handlersRef.current.onTag = props.onTag;
@@ -94,6 +107,50 @@ export function LiveEditor(props: {
         spellcheck: 'true',
         'aria-label': 'Editor de la nota',
         role: 'textbox',
+      },
+      handleKeyDown: (_view, event) => {
+        const keys = keyStateRef.current;
+        if (event.isComposing) return false;
+        if (keys.wikiOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+          event.preventDefault();
+          setWikiIndex((index) => {
+            const delta = event.key === 'ArrowDown' ? 1 : -1;
+            return (index + delta + keys.suggestions.length) % keys.suggestions.length;
+          });
+          return true;
+        }
+        if (keys.dateOpen && !keys.pickingDate && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+          event.preventDefault();
+          const total = keys.dateOptions.length + 1;
+          setDateIndex((index) => {
+            const delta = event.key === 'ArrowDown' ? 1 : -1;
+            return (index + delta + total) % total;
+          });
+          return true;
+        }
+        if ((event.key === 'Enter' || event.key === 'Tab') && keys.wikiOpen) {
+          event.preventDefault();
+          applySuggestionRef.current(keys.suggestions[keys.wikiIndex]?.title ?? keys.suggestions[0]?.title ?? '');
+          return true;
+        }
+        if (event.key === 'Enter' && keys.dateOpen && !keys.pickingDate) {
+          event.preventDefault();
+          if (keys.dateIndex >= keys.dateOptions.length) setPickingDate(true);
+          else applyDueDateRef.current(keys.dateOptions[keys.dateIndex]?.iso ?? todayIso());
+          return true;
+        }
+        if (event.key === 'Escape' && keys.wikiOpen) {
+          event.preventDefault();
+          setWikiDismissed(true);
+          return true;
+        }
+        if (event.key === 'Escape' && keys.dateOpen) {
+          event.preventDefault();
+          setDateDismissed(true);
+          setPickingDate(false);
+          return true;
+        }
+        return false;
       },
       handlePaste: (_view, event) => {
         const text = event.clipboardData?.getData('text/plain') ?? '';
@@ -161,14 +218,27 @@ export function LiveEditor(props: {
   const dateOptions = dateQuery ? filterDateShortcuts(dateQuery.query) : [];
   const wikiOpen = Boolean(query && suggestions.length > 0);
   const dateOpen = Boolean(dateQuery);
+  keyStateRef.current = {
+    wikiOpen,
+    dateOpen,
+    pickingDate,
+    wikiIndex,
+    dateIndex,
+    suggestions,
+    dateOptions,
+    query,
+    dateQuery,
+  };
 
   useEffect(() => {
     if (!editor || (!wikiOpen && !dateOpen)) return;
     const coords = editor.view.coordsAtPos(editor.state.selection.from);
     const wrap = editor.view.dom.closest('.live-editor-wrap');
     const box = wrap instanceof HTMLElement ? wrap.getBoundingClientRect() : editor.view.dom.getBoundingClientRect();
+    const popupHeight = 220;
+    const openUp = coords.bottom + popupHeight > window.innerHeight - 12;
     setPopover({
-      top: coords.bottom - box.top + 6,
+      top: openUp ? coords.top - box.top - popupHeight - 6 : coords.bottom - box.top + 6,
       left: Math.min(Math.max(0, coords.left - box.left), Math.max(0, box.width - 240)),
     });
   }, [editor, wikiOpen, dateOpen, tick]);
@@ -200,50 +270,13 @@ export function LiveEditor(props: {
     setPickingDate(false);
     setDateDismissed(true);
   };
+  applySuggestionRef.current = applySuggestion;
+  applyDueDateRef.current = applyDueDate;
 
   useEffect(() => {
     if (!editor) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing) return;
-      if (wikiOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-        event.preventDefault();
-        setWikiIndex((index) => {
-          const delta = event.key === 'ArrowDown' ? 1 : -1;
-          return (index + delta + suggestions.length) % suggestions.length;
-        });
-        return;
-      }
-      if (dateOpen && !pickingDate && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-        event.preventDefault();
-        const total = dateOptions.length + 1;
-        setDateIndex((index) => {
-          const delta = event.key === 'ArrowDown' ? 1 : -1;
-          return (index + delta + total) % total;
-        });
-        return;
-      }
-      if ((event.key === 'Enter' || event.key === 'Tab') && wikiOpen) {
-        event.preventDefault();
-        applySuggestion(suggestions[wikiIndex]?.title ?? suggestions[0]?.title ?? '');
-        return;
-      }
-      if (event.key === 'Enter' && dateOpen && !pickingDate) {
-        event.preventDefault();
-        if (dateIndex >= dateOptions.length) setPickingDate(true);
-        else applyDueDate(dateOptions[dateIndex]?.iso ?? todayIso());
-        return;
-      }
-      if (event.key === 'Escape' && wikiOpen) {
-        event.preventDefault();
-        setWikiDismissed(true);
-        return;
-      }
-      if (event.key === 'Escape' && dateOpen) {
-        event.preventDefault();
-        setDateDismissed(true);
-        setPickingDate(false);
-        return;
-      }
       if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
         event.preventDefault();
         const markdown = docToMarkdown(editor.getJSON() as MdNode);
