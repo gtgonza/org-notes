@@ -43,8 +43,15 @@ function escapeYaml(value: string): string {
 }
 
 export function titleFromBody(body: string, fallback = 'Sin título'): string {
-  const match = body.match(/^#\s+(?:(?:TODO|DONE)\s+)?(.+)$/m);
+  // [ \t] instead of \s: \s also matches newlines, so an empty "# " title line would
+  // capture the next non-empty line (e.g. a bullet) as the title.
+  const match = body.match(/^#[ \t]+(?:(?:TODO|DONE)[ \t]+)?(.+)$/m);
   if (match?.[1]) return match[1].trim();
-  const first = body.split('\n').map((l) => l.trim()).find(Boolean);
+  const lines = body.split('\n').map((l) => l.trim());
+  const firstIndex = lines.findIndex(Boolean);
+  const first = firstIndex >= 0 ? lines[firstIndex] : undefined;
+  // An emptied H1 on the first line ("#" / "# ") means the title was erased: don't
+  // borrow the next line (e.g. a bullet) as the title.
+  if (first && /^#(?:\s+(?:TODO|DONE))?$/.test(first)) return fallback;
   return first?.replace(/^#+\s*/, '').slice(0, 80) || fallback;
 }

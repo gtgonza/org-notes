@@ -21,6 +21,7 @@
   --menu-shadow: 0 14px 36px rgba(62, 52, 44, 0.12);
   --serif: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --note: "Figtree", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
   --mono: "IBM Plex Mono", "SFMono-Regular", ui-monospace, Menlo, monospace;
   --editor-font-size: 17px;
   --ease: 140ms ease;
@@ -2543,4 +2544,59 @@ button.mobile-only,
   .tutorial-modal {
     width: 100%;
   }
+}
+
+/* Bear-style Figtree tuning for note reading and editing. UI chrome keeps Inter. */
+.live-editor,
+.live-editor.ProseMirror,
+.preview {
+  font-family: var(--note);
+  letter-spacing: -0.012em;
+  line-height: 1.68;
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+}
+
+.topbar h2 {
+  font-family: var(--note);
+  letter-spacing: -0.02em;
+}
+
+.live-editor h1,
+.live-editor h2,
+.live-editor h3,
+.live-editor h4,
+.live-editor h5,
+.live-editor h6,
+.preview h1,
+.preview h2,
+.preview h3,
+.preview h4 {
+  font-family: var(--note);
+}
+
+.live-editor h1,
+.preview h1,
+.heading-row.level-1 h1 {
+  letter-spacing: -0.025em;
+  font-weight: 700;
+}
+
+.live-editor h2,
+.live-editor h3,
+.preview h2,
+.preview h3,
+.heading-row.level-2 h2,
+.heading-row.level-3 h3 {
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+
+.live-editor code,
+.live-editor pre,
+.live-editor pre code,
+.preview code,
+.preview pre {
+  font-family: var(--mono);
+  letter-spacing: 0;
 }
