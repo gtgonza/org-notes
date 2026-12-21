@@ -56,11 +56,16 @@ export interface TagMatch {
 export interface TodoItem {
   noteId: string;
   noteTitle: string;
+  folder: string;
   line: number;
   text: string;
+  title: string;
   kind: 'heading' | 'check';
   done: boolean;
+  due: string | null;
 }
+
+export type TodoBucket = 'overdue' | 'today' | 'week' | 'later' | 'undated';
 
 export interface Backlink {
   fromId: string;

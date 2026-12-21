@@ -48,9 +48,9 @@ export function wikilinkQueryAt(text: string, cursor: number): { start: number; 
 
 export function suggestNotes(
   query: string,
-  notes: Pick<Note, 'id' | 'title' | 'slug' | 'deleted'>[],
+  notes: Array<Pick<Note, 'id' | 'title' | 'slug' | 'deleted'> & { folder?: string }>,
   limit = 8,
-): Pick<Note, 'id' | 'title' | 'slug' | 'deleted'>[] {
+): Array<Pick<Note, 'id' | 'title' | 'slug' | 'deleted'> & { folder?: string }> {
   const q = query.trim().toLowerCase();
   return notes
     .filter((n) => !n.deleted)
@@ -60,6 +60,9 @@ export function suggestNotes(
 }
 
 export function insertWikilink(text: string, start: number, cursor: number, title: string): { text: string; cursor: number } {
-  const next = `${text.slice(0, start)}[[${title}]]${text.slice(cursor)}`;
+  const after = text.slice(cursor);
+  const alreadyClosed = after.startsWith(']]');
+  const rest = alreadyClosed ? after.slice(2) : after;
+  const next = `${text.slice(0, start)}[[${title}]]${rest}`;
   return { text: next, cursor: start + title.length + 4 };
 }

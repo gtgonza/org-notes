@@ -87,6 +87,7 @@ export class AutoSyncEngine {
   private state: SyncEngineState;
   private persist: PersistedSyncState;
   private idleWaiters: Array<() => void> = [];
+  private paused = false;
 
   constructor(
     host: AutoSyncHost,
@@ -145,6 +146,23 @@ export class AutoSyncEngine {
     this.schedulePush(this.structuralDebounceMs);
   }
 
+  pause(): void {
+    this.paused = true;
+    if (this.pushTimer) {
+      clearTimeout(this.pushTimer);
+      this.pushTimer = null;
+    }
+  }
+
+  resume(): void {
+    this.paused = false;
+    if (this.persist.pendingSync || this.queued) this.schedulePush(this.structuralDebounceMs);
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
   private schedulePush(delayMs: number): void {
     this.persist = { ...this.persist, pendingSync: true };
     safeSaveSyncState(this.persist);
@@ -154,6 +172,7 @@ export class AutoSyncEngine {
     if (this.inFlight) {
       this.queued = this.queued ?? 'push';
     }
+    if (this.paused) return;
     if (this.pushTimer) clearTimeout(this.pushTimer);
     this.pushTimer = setTimeout(() => {
       this.pushTimer = null;
@@ -225,6 +244,10 @@ export class AutoSyncEngine {
 
   private async requestSync(reason: SyncReason): Promise<void> {
     if (this.stopped && reason !== 'manual') return;
+    if (this.paused && reason !== 'manual') {
+      this.queued = this.queued ?? reason;
+      return;
+    }
     const snapshot = this.host.getSnapshot();
     if (!isConfigured(snapshot.github)) return;
     if (reason !== 'manual' && snapshot.github.autoSync === false) return;

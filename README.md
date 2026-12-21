@@ -36,8 +36,10 @@ También puedes exportar una nota en `.md` o todas en un `.zip`. El `.zip` conse
 
 ## Atajos
 
-- `Cmd/Ctrl+K` captura rápida
+- `Cmd/Ctrl+K` buscar, saltar o crear una nota
 - `Cmd/Ctrl+P` buscar o saltar a una nota
+- En Pendientes, `Lista` agrupa por fecha y `Calendario` muestra el mes
+- En el editor, `[[` sugiere notas y `@` en una tarea ofrece Hoy, Mañana o una fecha
 - `Cmd/Ctrl+\` o `Cmd/Ctrl+B` contraer o expandir la barra lateral
 - `Cmd/Ctrl+Enter` TODO / DONE
 - `Tab` pliega un encabezado; en una lista, indenta el ítem

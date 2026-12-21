@@ -49,10 +49,22 @@ import {
 import { noteHasTag } from './lib/tags';
 import { searchNotes } from './lib/search';
 import { computeBacklinks } from './lib/backlinks';
-import { displayText, headingAtLine, parseHeadings } from './lib/markdown';
+import { headingAtLine, parseHeadings } from './lib/markdown';
 import { globalFoldLabel, hiddenLineSet, nextGlobalFold, toggleFoldedLine } from './lib/fold';
-import { cycleHeadingTodo, openTodos, toggleTodoOnLine } from './lib/todos';
+import { collectTodos, cycleHeadingTodo, openTodos, setDueDateOnLine, toggleTodoOnLine } from './lib/todos';
 import { insertWikilink, resolveNote, suggestNotes, wikilinkQueryAt } from './lib/wikilinks';
+import { dateQueryAt, filterDateShortcuts, insertDueDateAt, todayIso } from './lib/dates';
+import { switcherItems, type SwitcherItem } from './lib/switcher';
+import {
+  restoreDeletedFolder,
+  restoreDeletedNote,
+  restoreFolderSettings,
+  snapshotFolderDelete,
+  snapshotNoteDelete,
+  UNDO_DELETE_MS,
+  undoToastLabel,
+  type DeleteUndo,
+} from './lib/undoDelete';
 import { renderMarkdown } from './lib/render';
 import { exportAllZip, exportNoteMarkdown } from './lib/export';
 import { AutoSyncEngine, formatSyncStatus } from './lib/autoSync';
@@ -73,22 +85,25 @@ import {
 } from './lib/folders';
 import { continueListOnEnter, indentListLine, isListLine } from './lib/lists';
 import { replaceFolderPrefix } from './lib/paths';
-import { folderName, liveFolderPaths, sectionColor } from './lib/folderUi';
+import { folderName, liveFolderPaths, sectionColor, sectionLabel } from './lib/folderUi';
 import { Sidebar } from './components/Sidebar';
+import { PendientesView, type PendientesMode } from './components/Pendientes';
+import { UndoToast } from './components/Toast';
 import { IconChevron, IconMenu, IconMore } from './components/Icons';
 
-type Route = { kind: 'home' } | { kind: 'note'; slug: string } | { kind: 'todos' };
+type Route = { kind: 'home' } | { kind: 'note'; slug: string } | { kind: 'todos'; mode: PendientesMode };
 
 function parseRoute(): Route {
   const hash = window.location.hash.replace(/^#/, '') || '/';
   if (hash.startsWith('/n/')) return { kind: 'note', slug: decodeURIComponent(hash.slice(3)) };
-  if (hash === '/pendientes') return { kind: 'todos' };
+  if (hash === '/calendario' || hash === '/pendientes/calendario') return { kind: 'todos', mode: 'calendario' };
+  if (hash === '/pendientes') return { kind: 'todos', mode: 'lista' };
   return { kind: 'home' };
 }
 
 function go(route: Route) {
   if (route.kind === 'note') window.location.hash = `#/n/${encodeURIComponent(route.slug)}`;
-  else if (route.kind === 'todos') window.location.hash = '#/pendientes';
+  else if (route.kind === 'todos') window.location.hash = route.mode === 'calendario' ? '#/calendario' : '#/pendientes';
   else window.location.hash = '#/';
 }
 
@@ -116,7 +131,10 @@ export default function App() {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [syncMessage, setSyncMessage] = useState('');
   const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
+  const [undo, setUndo] = useState<DeleteUndo | null>(null);
   const saveTimer = useRef<number | null>(null);
+  const undoTimer = useRef<number | null>(null);
+  const undoRef = useRef<DeleteUndo | null>(null);
   const notesRef = useRef<Note[]>([]);
   const foldersRef = useRef<Folder[]>([]);
   const settingsRef = useRef<AppSettings>(settings);
@@ -146,7 +164,8 @@ export default function App() {
   );
 
   const backlinks = useMemo(() => computeBacklinks(notes), [notes]);
-  const todos = useMemo(() => openTodos(notes), [notes]);
+  const todos = useMemo(() => collectTodos(notes), [notes]);
+  const openCount = useMemo(() => openTodos(notes).length, [notes]);
 
   useEffect(() => {
     const onHash = () => setRoute(parseRoute());
@@ -231,10 +250,11 @@ export default function App() {
     notifyLocalChange();
   }, [notifyLocalChange]);
 
-  const persistNow = useCallback(async (nextNotes: Note[], structural = false) => {
+  const persistNow = useCallback(async (nextNotes: Note[], structural = false, holdSync = false) => {
     setNotes(nextNotes);
     notesRef.current = nextNotes;
     await saveNotes(nextNotes);
+    if (holdSync) return;
     if (structural) notifyStructuralChange();
     else notifyLocalChange();
   }, [notifyLocalChange, notifyStructuralChange]);
@@ -268,12 +288,37 @@ export default function App() {
     return () => window.removeEventListener('pagehide', onLeave);
   }, [discardEmptyDrafts]);
 
-  const persistFolders = useCallback(async (nextFolders: Folder[]) => {
+  const persistFolders = useCallback(async (nextFolders: Folder[], holdSync = false) => {
     setFolders(nextFolders);
     foldersRef.current = nextFolders;
     await saveFolders(nextFolders);
-    notifyStructuralChange();
+    if (!holdSync) notifyStructuralChange();
   }, [notifyStructuralChange]);
+
+  const clearUndoTimer = useCallback(() => {
+    if (undoTimer.current) {
+      window.clearTimeout(undoTimer.current);
+      undoTimer.current = null;
+    }
+  }, []);
+
+  const finishUndoWindow = useCallback(() => {
+    clearUndoTimer();
+    undoRef.current = null;
+    setUndo(null);
+    engineRef.current?.resume();
+    engineRef.current?.notifyStructuralChange();
+  }, [clearUndoTimer]);
+
+  const beginUndo = useCallback((snapshot: DeleteUndo) => {
+    clearUndoTimer();
+    undoRef.current = snapshot;
+    setUndo(snapshot);
+    engineRef.current?.pause();
+    undoTimer.current = window.setTimeout(() => {
+      finishUndoWindow();
+    }, UNDO_DELETE_MS);
+  }, [clearUndoTimer, finishUndoWindow]);
 
   const openNote = useCallback((note: Note) => {
     void discardEmptyDrafts(note.id);
@@ -419,7 +464,8 @@ export default function App() {
       }
       if (isMod(e) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setCaptureOpen(true);
+        setCaptureOpen(false);
+        setSwitcherOpen(true);
       }
       if (isMod(e) && e.key.toLowerCase() === 'p') {
         e.preventDefault();
@@ -454,7 +500,7 @@ export default function App() {
   const sidebarCollapsed = settings.sidebarCollapsed && !narrow;
 
   return (
-    <div className={`app ${showList ? 'show-list' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${drawerOpen ? 'drawer-open' : ''}`}>
+    <div className={`app ${showList ? 'show-list' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${drawerOpen ? 'drawer-open' : ''} ${undo ? 'undo-open' : ''}`}>
       {drawerOpen && <button className="drawer-backdrop" aria-label="Cerrar barra lateral" onClick={() => setDrawerOpen(false)} />}
       <Sidebar
         notes={notes}
@@ -464,7 +510,7 @@ export default function App() {
         currentId={current?.id ?? null}
         query={query}
         tag={tag}
-        todoCount={todos.length}
+        todoCount={openCount}
         theme={settings.theme}
         collapsed={sidebarCollapsed}
         collapsedFolders={settings.collapsedFolders}
@@ -495,9 +541,11 @@ export default function App() {
             ? `¿Eliminar la sección “${folderName(path)}”?`
             : `La sección “${folderName(path)}” tiene notas. Se moverán a Sin sección y no se perderá ninguna. ¿Continuar?`;
           if (!confirm(message)) return;
+          const snapshot = snapshotFolderDelete(path, folders, notes, settings);
+          beginUndo(snapshot);
           const next = deleteFolder(folders, notes, path, 'root');
-          void persistFolders(next.folders);
-          void persistNow(next.notes, true);
+          void persistFolders(next.folders, true);
+          void persistNow(next.notes, true, true);
           setSettings((s) => ({
             ...s,
             sectionColors: dropFolderKeys(s.sectionColors, path),
@@ -519,9 +567,11 @@ export default function App() {
         onExportNote={(note) => exportNoteMarkdown(note)}
         onDeleteNote={(note) => {
           void (async () => {
+            const snapshot = snapshotNoteDelete(note, settingsRef.current.pinnedNotes);
+            beginUndo(snapshot);
             const next = notesRef.current.map((item) => (item.id === note.id ? softDeleteNote(item) : item));
             saveDraftState(forgetDraft(loadDraftState(), note.id));
-            await persistNow(next, true);
+            await persistNow(next, true, true);
             setSettings((s) => ({ ...s, pinnedNotes: s.pinnedNotes.filter((id) => id !== note.id) }));
             if (currentIdRef.current === note.id) go({ kind: 'home' });
           })();
@@ -560,7 +610,7 @@ export default function App() {
         onTodos={() => {
           void discardEmptyDrafts();
           setDrawerOpen(false);
-          go({ kind: 'todos' });
+          go({ kind: 'todos', mode: 'lista' });
         }}
         onTheme={() => setSettings((s) => ({ ...s, theme: s.theme === 'light' ? 'dark' : 'light' }))}
         onSettings={() => setSettingsOpen(true)}
@@ -569,8 +619,12 @@ export default function App() {
 
       <main className="main">
         {route.kind === 'todos' ? (
-          <TodosView
-            todos={todos}
+          <PendientesView
+            items={todos}
+            folders={folders}
+            sectionColors={settings.sectionColors}
+            mode={route.mode}
+            onMode={(mode) => go({ kind: 'todos', mode })}
             onBack={() => go({ kind: 'home' })}
             onOpen={(id, line) => {
               const note = notes.find((n) => n.id === id);
@@ -584,6 +638,10 @@ export default function App() {
             onToggle={(id, line) => {
               const note = notes.find((n) => n.id === id);
               if (note) persist(touchNote(note, { body: toggleTodoOnLine(note.body, line) }));
+            }}
+            onDue={(id, line, iso) => {
+              const note = notes.find((n) => n.id === id);
+              if (note) persist(touchNote(note, { body: setDueDateOnLine(note.body, line, iso) }));
             }}
           />
         ) : current ? (
@@ -628,9 +686,11 @@ export default function App() {
             onExport={() => exportNoteMarkdown(current)}
             onDelete={async () => {
               if (!confirm(`¿Eliminar “${current.title}”?`)) return;
+              const snapshot = snapshotNoteDelete(current, settings.pinnedNotes);
+              beginUndo(snapshot);
               const next = notes.map((n) => (n.id === current.id ? softDeleteNote(n) : n));
               saveDraftState(forgetDraft(loadDraftState(), current.id));
-              await persistNow(next, true);
+              await persistNow(next, true, true);
               setSettings((s) => ({ ...s, pinnedNotes: s.pinnedNotes.filter((id) => id !== current.id) }));
               go({ kind: 'home' });
             }}
@@ -643,7 +703,7 @@ export default function App() {
         )}
       </main>
 
-      <button className={`fab ${route.kind === 'note' ? 'fab-over-note' : ''}`} onClick={() => setCaptureOpen(true)} aria-label="Captura rápida">+</button>
+      <button className={`fab ${route.kind === 'note' || route.kind === 'todos' ? 'fab-over-note' : ''}`} onClick={() => setCaptureOpen(true)} aria-label="Captura rápida">+</button>
 
       {captureOpen && (
         <CaptureModal
@@ -675,10 +735,67 @@ export default function App() {
       {switcherOpen && (
         <SwitcherModal
           notes={liveNotes(notes)}
+          folders={folders}
+          sectionColors={settings.sectionColors}
           onClose={() => setSwitcherOpen(false)}
-          onPick={(note) => {
+          onPick={(item) => {
             setSwitcherOpen(false);
-            openNote(note);
+            if (item.kind === 'note') {
+              const note = notes.find((entry) => entry.id === item.id);
+              if (note) openNote(note);
+              return;
+            }
+            if (item.kind === 'section') {
+              setSettings((s) => ({ ...s, selectedFolder: item.path }));
+              go({ kind: 'home' });
+              return;
+            }
+            if (item.kind === 'todos') {
+              go({ kind: 'todos', mode: 'lista' });
+              return;
+            }
+            if (item.kind === 'calendar') {
+              go({ kind: 'todos', mode: 'calendario' });
+              return;
+            }
+            void (async () => {
+              const remaining = await discardEmptyDrafts();
+              const created = createNote(item.query || 'Nueva nota', remaining, undefined, current?.folder ?? settings.selectedFolder);
+              await persistNow([...remaining, created]);
+              setSettings((s) => ({ ...s, viewMode: 'edit' }));
+              openNote(created);
+            })();
+          }}
+        />
+      )}
+
+      {undo && (
+        <UndoToast
+          message={undoToastLabel(undo.kind)}
+          onUndo={() => {
+            void (async () => {
+              const snapshot = undoRef.current;
+              if (!snapshot) return;
+              clearUndoTimer();
+              if (snapshot.kind === 'note') {
+                const next = restoreDeletedNote(notesRef.current, snapshot);
+                await persistNow(next, true, true);
+                if (snapshot.pinned) {
+                  setSettings((s) => ({ ...s, pinnedNotes: s.pinnedNotes.includes(snapshot.note.id) ? s.pinnedNotes : [...s.pinnedNotes, snapshot.note.id] }));
+                }
+                const restored = next.find((note) => note.id === snapshot.note.id);
+                if (restored) openNote(restored);
+              } else {
+                const restored = restoreDeletedFolder(foldersRef.current, notesRef.current, snapshot);
+                await persistFolders(restored.folders, true);
+                await persistNow(restored.notes, true, true);
+                setSettings((s) => restoreFolderSettings(s, snapshot));
+              }
+              undoRef.current = null;
+              setUndo(null);
+              engineRef.current?.resume();
+              engineRef.current?.notifyStructuralChange();
+            })();
           }}
         />
       )}
@@ -898,6 +1015,7 @@ function NoteView(props: {
             <LineEditor
               body={note.body}
               notes={props.notes}
+              sectionColors={props.sectionColors}
               folded={props.folded}
               globalFold={props.globalFold}
               mode={mode}
@@ -930,6 +1048,7 @@ function NoteView(props: {
 function LineEditor(props: {
   body: string;
   notes: Note[];
+  sectionColors: Record<string, string>;
   folded: number[];
   globalFold: GlobalFold;
   mode: ViewMode;
@@ -944,6 +1063,11 @@ function LineEditor(props: {
   const headings = new Map(parseHeadings(props.body).map((h) => [h.line, h.level]));
   const [active, setActive] = useState(0);
   const [cursor, setCursor] = useState(0);
+  const [wikiIndex, setWikiIndex] = useState(0);
+  const [dateIndex, setDateIndex] = useState(0);
+  const [wikiDismissed, setWikiDismissed] = useState(false);
+  const [dateDismissed, setDateDismissed] = useState(false);
+  const [pickingDate, setPickingDate] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -966,8 +1090,12 @@ function LineEditor(props: {
     };
   }, [active, lines[active], props.mode]);
 
-  const query = wikilinkQueryAt(lines[active] ?? '', cursor);
+  const query = wikiDismissed ? null : wikilinkQueryAt(lines[active] ?? '', cursor);
   const suggestions = query ? suggestNotes(query.query, props.notes) : [];
+  const dateQuery = dateDismissed || query ? null : dateQueryAt(lines[active] ?? '', cursor);
+  const dateOptions = dateQuery ? filterDateShortcuts(dateQuery.query) : [];
+  const wikiOpen = Boolean(query && suggestions.length > 0);
+  const dateOpen = Boolean(dateQuery);
 
   const setLine = (index: number, value: string) => {
     const next = [...lines];
@@ -980,6 +1108,21 @@ function LineEditor(props: {
     const inserted = insertWikilink(lines[active] ?? '', query.start, cursor, title);
     setLine(active, inserted.text);
     setCursor(inserted.cursor);
+    setWikiIndex(0);
+    window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(inserted.cursor, inserted.cursor);
+    });
+  };
+
+  const applyDueDate = (iso: string) => {
+    if (!dateQuery) return;
+    const inserted = insertDueDateAt(lines[active] ?? '', dateQuery.start, cursor, iso);
+    setLine(active, inserted.text);
+    setCursor(inserted.cursor);
+    setDateIndex(0);
+    setPickingDate(false);
+    setDateDismissed(true);
     window.requestAnimationFrame(() => {
       inputRef.current?.focus();
       inputRef.current?.setSelectionRange(inserted.cursor, inserted.cursor);
@@ -1016,14 +1159,43 @@ function LineEditor(props: {
       props.onToggleTodo(index);
       return;
     }
-    if (e.key === 'Enter' && query && suggestions[0]) {
+    if (wikiOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
-      applySuggestion(suggestions[0].title);
+      setWikiIndex((index) => {
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        return (index + delta + suggestions.length) % suggestions.length;
+      });
       return;
     }
-    if (e.key === 'Escape' && query) {
+    if (dateOpen && !pickingDate && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
-      setCursor(query.start);
+      const total = dateOptions.length + 1;
+      setDateIndex((index) => {
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        return (index + delta + total) % total;
+      });
+      return;
+    }
+    if ((e.key === 'Enter' || e.key === 'Tab') && wikiOpen) {
+      e.preventDefault();
+      applySuggestion(suggestions[wikiIndex]?.title ?? suggestions[0].title);
+      return;
+    }
+    if (e.key === 'Enter' && dateOpen && !pickingDate) {
+      e.preventDefault();
+      if (dateIndex >= dateOptions.length) setPickingDate(true);
+      else applyDueDate(dateOptions[dateIndex]?.iso ?? todayIso());
+      return;
+    }
+    if (e.key === 'Escape' && wikiOpen) {
+      e.preventDefault();
+      setWikiDismissed(true);
+      return;
+    }
+    if (e.key === 'Escape' && dateOpen) {
+      e.preventDefault();
+      setDateDismissed(true);
+      setPickingDate(false);
       return;
     }
     if (e.key === 'Enter') {
@@ -1107,6 +1279,10 @@ function LineEditor(props: {
                   onChange={(e) => {
                     setLine(index, e.target.value);
                     setCursor(e.target.selectionStart);
+                    setWikiDismissed(false);
+                    setDateDismissed(false);
+                    setWikiIndex(0);
+                    setDateIndex(0);
                     e.currentTarget.style.height = 'auto';
                     e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
                   }}
@@ -1127,18 +1303,58 @@ function LineEditor(props: {
                     setActive(index + parts.length - 1);
                   }}
                 />
-                {query && suggestions.length > 0 && (
-                  <div className="suggest suggest-pop">
-                    {suggestions.map((note) => (
+                {wikiOpen && (
+                  <div className="suggest suggest-pop" role="listbox" aria-label="Notas">
+                    {suggestions.map((note, suggestionIndex) => (
                       <button
                         key={note.id}
                         type="button"
+                        className={suggestionIndex === wikiIndex ? 'active' : ''}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => applySuggestion(note.title)}
                       >
-                        {note.title}
+                        <span className="suggest-hit">
+                          <strong>{note.title}</strong>
+                          <span className="section-chip compact" style={{ ['--section' as string]: sectionColor(note.folder ?? '', props.sectionColors) }}>
+                            <span className="section-dot" />
+                            {sectionLabel(note.folder ?? '')}
+                          </span>
+                        </span>
                       </button>
                     ))}
+                  </div>
+                )}
+                {dateOpen && (
+                  <div className="suggest suggest-pop date-pop" role="listbox" aria-label="Fecha">
+                    {dateOptions.map((option, optionIndex) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        className={optionIndex === dateIndex ? 'active' : ''}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => applyDueDate(option.iso)}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className={dateIndex === dateOptions.length ? 'active' : ''}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setPickingDate(true)}
+                    >
+                      Elegir fecha…
+                    </button>
+                    {pickingDate && (
+                      <input
+                        className="date-native"
+                        type="date"
+                        autoFocus
+                        onChange={(e) => {
+                          if (e.target.value) applyDueDate(e.target.value);
+                        }}
+                      />
+                    )}
                   </div>
                 )}
               </div>
@@ -1218,37 +1434,6 @@ function Backlinks(props: { items: { fromId: string; fromTitle: string; snippet:
   );
 }
 
-function TodosView(props: {
-  todos: ReturnType<typeof openTodos>;
-  onBack: () => void;
-  onOpen: (id: string, line: number) => void;
-  onToggle: (id: string, line: number) => void;
-}) {
-  return (
-    <>
-      <header className="topbar">
-        <div className="topbar-copy">
-          <div className="note-heading-row">
-            <button className="text-btn" onClick={props.onBack}>← Notas</button>
-            <h2>Pendientes</h2>
-          </div>
-        </div>
-      </header>
-      <div className="pane">
-        {props.todos.length === 0 && <p className="muted">No hay pendientes abiertos.</p>}
-        {props.todos.map((item) => (
-          <div key={`${item.noteId}-${item.line}`} className="todo-row">
-            <button className="check" onClick={() => props.onToggle(item.noteId, item.line)} aria-label="Marcar como hecho" />
-            <button className="line-text" onClick={() => props.onOpen(item.noteId, item.line)}>
-              {displayText(item.text)} <span className="muted">· {item.noteTitle}</span>
-            </button>
-          </div>
-        ))}
-      </div>
-    </>
-  );
-}
-
 function CaptureModal(props: {
   onClose: () => void;
   onCreate: (title: string) => void;
@@ -1298,21 +1483,68 @@ function CaptureModal(props: {
   );
 }
 
-function SwitcherModal(props: { notes: Note[]; onClose: () => void; onPick: (note: Note) => void }) {
+function SwitcherModal(props: {
+  notes: Note[];
+  folders: Folder[];
+  sectionColors: Record<string, string>;
+  onClose: () => void;
+  onPick: (item: SwitcherItem) => void;
+}) {
   const [q, setQ] = useState('');
-  const hits = searchNotes(props.notes, q);
+  const [index, setIndex] = useState(0);
+  const items = switcherItems(props.notes, props.folders, q);
+  const active = Math.min(index, Math.max(0, items.length - 1));
+
   return (
     <div className="overlay" onClick={props.onClose}>
       <div className="modal palette" onClick={(e) => e.stopPropagation()}>
-        <input className="search" autoFocus placeholder="Buscar notas, encabezados, etiquetas…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar" />
+        <input
+          className="search"
+          autoFocus
+          placeholder="Buscar notas, secciones o saltar…"
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setIndex(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setIndex((value) => (items.length ? (value + 1) % items.length : 0));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setIndex((value) => (items.length ? (value - 1 + items.length) % items.length : 0));
+            } else if (e.key === 'Enter' && items[active]) {
+              e.preventDefault();
+              props.onPick(items[active]);
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              props.onClose();
+            }
+          }}
+          aria-label="Buscar"
+        />
         <div className="suggest">
-          {hits.length === 0 && <p className="muted empty-pages">No hay notas que coincidan.</p>}
-          {hits.slice(0, 16).map((hit) => (
-            <button key={hit.note.id} onClick={() => props.onPick(hit.note)}>
+          {items.length === 0 && <p className="muted empty-pages">No hay resultados.</p>}
+          {items.map((item, itemIndex) => (
+            <button
+              key={`${item.kind}-${item.kind === 'note' ? item.id : item.kind === 'section' ? item.path : item.title}`}
+              className={itemIndex === active ? 'active' : ''}
+              onMouseEnter={() => setIndex(itemIndex)}
+              onClick={() => props.onPick(item)}
+            >
               <span className="suggest-hit">
-                <strong>{hit.note.title}</strong>
-                <span>{hit.note.folder || hit.reason || 'Sin sección'}</span>
+                <strong>{item.kind === 'note' ? item.title : item.title}</strong>
+                {item.kind === 'note' ? (
+                  <span className="section-chip compact" style={{ ['--section' as string]: sectionColor(item.folder, props.sectionColors) }}>
+                    <span className="section-dot" />
+                    {sectionLabel(item.folder)}
+                  </span>
+                ) : (
+                  <span>{item.kind === 'section' ? 'Sección' : item.kind === 'create' ? 'Nueva' : 'Ir'}</span>
+                )}
               </span>
+              {item.kind === 'note' && item.snippet ? <span className="switcher-snippet">{item.snippet}</span> : null}
             </button>
           ))}
         </div>

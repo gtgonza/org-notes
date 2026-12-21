@@ -1329,6 +1329,7 @@ button.mobile-only,
     height: 2.75rem;
   }
   .app.drawer-open .fab,
+  .app.undo-open .fab,
   .fab.fab-over-note { display: none; }
   .topbar {
     flex-direction: column;
@@ -1372,4 +1373,326 @@ button.mobile-only,
   .preview { font-size: 1.0625rem; }
   .overlay { padding: 8vh 0.75rem 1rem; align-items: flex-start; }
   .modal { width: 100%; }
+  .calendar-layout { grid-template-columns: 1fr; }
+  .pendientes-toolbar { width: 100%; }
+  .todo-row { align-items: flex-start; }
+  .calendar-chips { display: none; }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.pendientes-toolbar {
+  justify-content: flex-end;
+}
+
+.quiet-filter select {
+  border: 1px solid var(--hairline);
+  background: var(--card);
+  border-radius: 999px;
+  padding: 0.28rem 0.7rem;
+  color: var(--muted);
+  max-width: 13rem;
+}
+
+.todo-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+  max-width: var(--measure);
+}
+
+.todo-bucket-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.15rem 0.1rem 0.4rem;
+  color: var(--muted);
+}
+
+.todo-bucket-toggle strong {
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 1.12rem;
+  font-weight: 600;
+}
+
+.todo-bucket.overdue .todo-bucket-toggle strong { color: var(--danger); }
+
+.todo-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  max-width: var(--measure);
+  padding: 0.55rem 0.2rem;
+}
+
+.todo-row.done { opacity: 0.62; }
+
+.todo-row .check { margin-top: 0.28rem; }
+
+.todo-main { min-width: 0; flex: 1; }
+
+.todo-title {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-family: var(--serif);
+  font-size: 1.125rem;
+  line-height: 1.45;
+  padding: 0;
+}
+
+.todo-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  margin-top: 0.22rem;
+}
+
+.todo-note {
+  color: var(--muted);
+  font-size: 0.86rem;
+  padding: 0;
+}
+
+.todo-note:hover { color: var(--ink); }
+
+.section-chip.compact {
+  margin-top: 0;
+  font-size: 0.78rem;
+  padding: 0.08rem 0.42rem 0.08rem 0.28rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--section, var(--muted)) 12%, transparent);
+  color: var(--ink);
+}
+
+.due-pill {
+  font-size: 0.78rem;
+  color: var(--muted);
+  background: var(--paper-2);
+  border-radius: 999px;
+  padding: 0.08rem 0.48rem;
+}
+
+.due-pill.today {
+  color: var(--ink);
+  background: var(--accent-soft);
+}
+
+.due-pill.overdue {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.due-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.7rem;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.due-picker input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  border: 0;
+  padding: 0;
+}
+
+.date-native {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+  padding: 0.2rem 0.4rem;
+  max-width: 100%;
+}
+
+.due-clear {
+  font-size: 0.78rem;
+  padding: 0.1rem 0.35rem;
+}
+
+.calendar-layout {
+  display: grid;
+  grid-template-columns: minmax(18rem, 1.15fr) minmax(16rem, 0.85fr);
+  gap: 1.4rem;
+  align-items: start;
+  max-width: min(72rem, 100%);
+}
+
+.calendar-card {
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  padding: 0.85rem 0.8rem 0.95rem;
+}
+
+.calendar-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.7rem;
+}
+
+.calendar-nav strong {
+  flex: 1;
+  text-align: center;
+  font-family: var(--serif);
+  font-size: 1.12rem;
+}
+
+.calendar-weekdays,
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.22rem;
+}
+
+.calendar-weekdays {
+  margin-bottom: 0.28rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.calendar-day {
+  min-height: 4.4rem;
+  border-radius: 10px;
+  padding: 0.28rem 0.22rem 0.3rem;
+  text-align: left;
+  background: color-mix(in srgb, var(--paper) 70%, transparent);
+}
+
+.calendar-day.outside { opacity: 0.42; }
+.calendar-day.today { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.calendar-day.selected { background: var(--accent-soft); }
+.calendar-day:hover { background: var(--hover); }
+
+.calendar-day-num {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.calendar-dots {
+  display: flex;
+  gap: 0.16rem;
+  min-height: 0.42rem;
+  margin-top: 0.18rem;
+}
+
+.calendar-dots i {
+  width: 0.38rem;
+  height: 0.38rem;
+  border-radius: 999px;
+  display: block;
+}
+
+.calendar-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+  margin-top: 0.18rem;
+}
+
+.calendar-chips em {
+  font-style: normal;
+  font-size: 0.68rem;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calendar-day-list h3 {
+  margin: 0 0 0.55rem;
+  font-family: var(--serif);
+  font-size: 1.2rem;
+}
+
+.undated-drawer { margin-top: 1.1rem; }
+
+.suggest button.active,
+.suggest-pop button.active {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.date-pop { min-width: 12.5rem; }
+
+.switcher-snippet {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin-top: 0.12rem;
+}
+
+.undo-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(1.1rem + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: 999px;
+  padding: 0.62rem 0.95rem 0.62rem 1.05rem;
+  box-shadow: var(--shadow);
+  font-size: 0.95rem;
+}
+
+.undo-toast button {
+  color: var(--paper);
+  font-weight: 650;
+  padding: 0;
+}
+
+@media (max-width: 860px) {
+  .calendar-layout { grid-template-columns: 1fr; }
+  .pendientes-toolbar { width: 100%; justify-content: flex-start; }
+  .calendar-chips { display: none; }
+  .calendar-day { min-height: 3.1rem; }
+  .undo-toast {
+    width: calc(100% - 1.5rem);
+    justify-content: space-between;
+    bottom: calc(1.1rem + env(safe-area-inset-bottom));
+  }
+  .undo-toast button {
+    min-height: 2.5rem;
+    padding: 0.35rem 0.2rem;
+  }
+  .todo-row .check {
+    width: 2.5rem;
+    height: 2.5rem;
+    margin-top: 0;
+  }
+  .due-picker, .due-clear, .todo-note, .mode-switch .pill, .pendientes-toolbar .pill {
+    min-height: 2.4rem;
+  }
+  .pendientes-pane { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
 }

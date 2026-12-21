@@ -95,10 +95,10 @@ function SidebarRail(props: SidebarProps) {
       <button className="rail-btn" title="Nueva nota" aria-label="Nueva nota" onClick={() => props.onCreateNote(props.selectedFolder)}>
         <IconPlus size={19} />
       </button>
-      <button className="rail-btn" title={`Buscar (${MOD}P)`} aria-label="Buscar" onClick={props.onSearch}>
+      <button className="rail-btn" title={`Buscar (${MOD}K)`} aria-label="Buscar" onClick={props.onSearch}>
         <IconSearch size={19} />
       </button>
-      <button className="rail-btn" title={`Captura rápida (${MOD}K)`} aria-label="Captura rápida" onClick={props.onCapture}>
+      <button className="rail-btn" title="Captura rápida" aria-label="Captura rápida" onClick={props.onCapture}>
         <IconCapture size={19} />
       </button>
       <button className="rail-btn" title="Pendientes" aria-label="Pendientes" onClick={props.onTodos}>
@@ -173,7 +173,7 @@ function SidebarExpanded(props: SidebarProps) {
           <IconPlus size={19} />
           <span>Nueva nota</span>
         </button>
-        <button className="side-action" onClick={props.onCapture} title={`Captura rápida (${MOD}K)`}>
+        <button className="side-action" onClick={props.onCapture} title="Captura rápida">
           <IconCapture size={19} />
           <span>Captura rápida</span>
         </button>

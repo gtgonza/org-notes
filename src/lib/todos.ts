@@ -1,4 +1,5 @@
-import type { Note, TodoItem, TodoState } from '../types';
+import type { Note, TodoBucket, TodoItem, TodoState } from '../types';
+import { applyDueDate, endOfWeekSunday, parseDueDate, stripDueDate, todayIso } from './dates';
 import { parseHeadingLine, parseHeadings } from './markdown';
 
 const CHECK_RE = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;
@@ -30,10 +31,13 @@ export function collectTodos(notes: Note[]): TodoItem[] {
         items.push({
           noteId: note.id,
           noteTitle: note.title,
+          folder: note.folder,
           line: index,
           text: heading.text,
+          title: stripDueDate(heading.text),
           kind: 'heading',
           done: heading.todo === 'DONE',
+          due: parseDueDate(heading.text),
         });
         return;
       }
@@ -42,10 +46,13 @@ export function collectTodos(notes: Note[]): TodoItem[] {
         items.push({
           noteId: note.id,
           noteTitle: note.title,
+          folder: note.folder,
           line: index,
           text: check.text,
+          title: stripDueDate(check.text),
           kind: 'check',
           done: check.done,
+          due: parseDueDate(check.text),
         });
       }
     });
@@ -93,4 +100,70 @@ export function cycleHeadingTodo(body: string, lineIndex: number): string {
 
 export function headingHasOpenTodo(body: string): boolean {
   return parseHeadings(body).some((h) => h.todo === 'TODO');
+}
+
+export function setDueDateOnLine(body: string, lineIndex: number, iso: string | null): string {
+  const lines = body.split('\n');
+  const line = lines[lineIndex];
+  if (line == null) return body;
+
+  const heading = parseHeadingLine(line);
+  if (heading?.todo) {
+    const hashes = '#'.repeat(heading.level);
+    lines[lineIndex] = `${hashes} ${heading.todo} ${applyDueDate(heading.text, iso)}`.trimEnd();
+    return lines.join('\n');
+  }
+
+  const check = parseChecklistLine(line);
+  if (check) {
+    lines[lineIndex] = `${check.prefix}[${check.done ? 'x' : ' '}] ${applyDueDate(check.text, iso)}`;
+    return lines.join('\n');
+  }
+
+  return body;
+}
+
+export function todoBucket(due: string | null, today = todayIso()): TodoBucket {
+  if (!due) return 'undated';
+  if (due < today) return 'overdue';
+  if (due === today) return 'today';
+  if (due <= endOfWeekSunday(today)) return 'week';
+  return 'later';
+}
+
+export const TODO_BUCKETS: { id: TodoBucket; label: string }[] = [
+  { id: 'overdue', label: 'Atrasados' },
+  { id: 'today', label: 'Hoy' },
+  { id: 'week', label: 'Esta semana' },
+  { id: 'later', label: 'Próximos' },
+  { id: 'undated', label: 'Sin fecha' },
+];
+
+export function groupTodos(items: TodoItem[], today = todayIso()): Record<TodoBucket, TodoItem[]> {
+  const groups: Record<TodoBucket, TodoItem[]> = {
+    overdue: [],
+    today: [],
+    week: [],
+    later: [],
+    undated: [],
+  };
+  const sorted = items.slice().sort((a, b) => {
+    if (a.due && b.due && a.due !== b.due) return a.due.localeCompare(b.due);
+    if (a.due && !b.due) return -1;
+    if (!a.due && b.due) return 1;
+    return a.noteTitle.localeCompare(b.noteTitle, 'es') || a.line - b.line;
+  });
+  for (const item of sorted) groups[todoBucket(item.due, today)].push(item);
+  return groups;
+}
+
+export function filterTodos(
+  items: TodoItem[],
+  options: { folder?: string | null; showDone?: boolean } = {},
+): TodoItem[] {
+  return items.filter((item) => {
+    if (!options.showDone && item.done) return false;
+    if (options.folder == null || options.folder === '*') return true;
+    return item.folder === options.folder;
+  });
 }
