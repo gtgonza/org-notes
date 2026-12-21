@@ -90,7 +90,7 @@ describe('folder organization', () => {
     expect(topLevelSections(folders).map((folder) => folder.path)).toEqual(['Estudio', 'Trabajo']);
     expect(sectionLabel('')).toBe('Sin sección');
     expect(canCreateSubsection('Estudio')).toBe(true);
-    expect(canCreateSubsection('Estudio/Cálculo')).toBe(false);
+    expect(canCreateSubsection('Estudio/Cálculo')).toBe(true);
   });
 
   it('creates a note inside a folder with a folder-local slug', () => {

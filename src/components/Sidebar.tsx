@@ -4,26 +4,36 @@ import { folderNoteCount, notesInFolder } from '../lib/folders';
 import {
   canCreateSubsection,
   childSections,
+  folderDepth,
   liveFolderPaths,
   sectionColor,
   sectionLabel,
-  subsectionLabel,
   topLevelSections,
 } from '../lib/folderUi';
 import { normalizeFolder } from '../lib/paths';
+import { hasPinnedItems, SECTION_PALETTE, UNFILED_COLLAPSE_KEY } from '../lib/sidebarPrefs';
 import {
   IconCapture,
+  IconChevron,
+  IconClose,
+  IconCopy,
+  IconDownload,
   IconFolderPlus,
   IconMoon,
   IconMore,
+  IconMove,
   IconPanel,
   IconPlus,
   IconSearch,
   IconSettings,
+  IconStar,
   IconSun,
   IconSync,
   IconTodos,
+  IconTrash,
 } from './Icons';
+
+const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 export interface SidebarProps {
   notes: Note[];
@@ -34,15 +44,18 @@ export interface SidebarProps {
   selectedFolder: string;
   query: string;
   tag: string | null;
-  tags: string[];
   todoCount: number;
   theme: Theme;
   collapsed: boolean;
   collapsedFolders: string[];
+  sectionColors: Record<string, string>;
+  pinnedNotes: string[];
+  pinnedFolders: string[];
+  pinnedCollapsed: boolean;
+  drawerOpen: boolean;
   syncStatus: SyncStatus;
   syncMessage: string;
   onQuery: (value: string) => void;
-  onTag: (tag: string | null) => void;
   onOpenNote: (note: Note) => void;
   onSelectFolder: (folder: string) => void;
   onCreateNote: (folder?: string) => void;
@@ -50,8 +63,16 @@ export interface SidebarProps {
   onRenameFolder: (path: string) => void;
   onDeleteFolder: (path: string) => void;
   onMoveNote: (note: Note, folder: string) => void;
+  onDuplicateNote: (note: Note) => void;
+  onExportNote: (note: Note) => void;
+  onDeleteNote: (note: Note) => void;
+  onTogglePinNote: (note: Note) => void;
+  onTogglePinFolder: (path: string) => void;
+  onSetSectionColor: (path: string, color: string | null) => void;
   onToggleFolder: (path: string) => void;
+  onTogglePinnedCollapsed: () => void;
   onToggleCollapsed: () => void;
+  onCloseDrawer: () => void;
   onCapture: () => void;
   onSearch: () => void;
   onTodos: () => void;
@@ -68,28 +89,29 @@ export function Sidebar(props: SidebarProps) {
 function SidebarRail(props: SidebarProps) {
   return (
     <aside className="sidebar rail" aria-label="Barra lateral">
-      <button className="rail-btn" title="Expandir barra lateral" aria-label="Expandir barra lateral" onClick={props.onToggleCollapsed}>
-        <IconPanel />
+      <button className="rail-btn" title={`Expandir barra lateral (${MOD}\\)`} aria-label="Expandir barra lateral" onClick={props.onToggleCollapsed}>
+        <IconPanel size={16} />
       </button>
       <button className="rail-btn" title="Nueva nota" aria-label="Nueva nota" onClick={() => props.onCreateNote(props.selectedFolder)}>
-        <IconPlus />
+        <IconPlus size={16} />
       </button>
-      <button className="rail-btn" title="Buscar" aria-label="Buscar" onClick={props.onSearch}>
-        <IconSearch />
+      <button className="rail-btn" title={`Buscar (${MOD}P)`} aria-label="Buscar" onClick={props.onSearch}>
+        <IconSearch size={16} />
       </button>
-      <button className="rail-btn" title="Captura rápida" aria-label="Captura rápida" onClick={props.onCapture}>
-        <IconCapture />
+      <button className="rail-btn" title={`Captura rápida (${MOD}K)`} aria-label="Captura rápida" onClick={props.onCapture}>
+        <IconCapture size={16} />
       </button>
       <button className="rail-btn" title="Pendientes" aria-label="Pendientes" onClick={props.onTodos}>
-        <IconTodos />
+        <IconTodos size={16} />
         {props.todoCount > 0 && <span className="rail-dot">{props.todoCount > 9 ? '9+' : props.todoCount}</span>}
       </button>
       <div className="rail-spacer" />
+      <div className="rail-rule" aria-hidden="true" />
       <button className="rail-btn" title={props.theme === 'light' ? 'Oscuro' : 'Claro'} aria-label={props.theme === 'light' ? 'Oscuro' : 'Claro'} onClick={props.onTheme}>
-        {props.theme === 'light' ? <IconMoon /> : <IconSun />}
+        {props.theme === 'light' ? <IconMoon size={16} /> : <IconSun size={16} />}
       </button>
       <button className="rail-btn" title="Ajustes" aria-label="Ajustes" onClick={props.onSettings}>
-        <IconSettings />
+        <IconSettings size={16} />
       </button>
     </aside>
   );
@@ -101,6 +123,14 @@ function SidebarExpanded(props: SidebarProps) {
   const selected = normalizeFolder(props.selectedFolder);
   const pageNotes = filtering ? props.visibleNotes : notesInFolder(props.listedNotes, selected);
   const sections = topLevelSections(props.folders);
+  const unfiledCollapsed = props.collapsedFolders.includes(UNFILED_COLLAPSE_KEY);
+  const selectedCollapsed = props.collapsedFolders.includes(selected);
+  const showPages = filtering || !selectedCollapsed;
+  const pinnedNoteItems = props.pinnedNotes
+    .map((id) => props.notes.find((note) => note.id === id && !note.deleted))
+    .filter((note): note is Note => Boolean(note));
+  const pinnedFolderItems = props.pinnedFolders.filter((path) => folderPaths.includes(path) || path === '');
+  const showPinned = hasPinnedItems(pinnedNoteItems.map((note) => note.id), pinnedFolderItems);
 
   return (
     <aside className="sidebar" aria-label="Barra lateral">
@@ -110,46 +140,89 @@ function SidebarExpanded(props: SidebarProps) {
           <button className="icon-btn quiet" title={props.theme === 'light' ? 'Oscuro' : 'Claro'} onClick={props.onTheme}>
             {props.theme === 'light' ? <IconMoon size={16} /> : <IconSun size={16} />}
           </button>
-          <button className="icon-btn quiet desktop-only" title="Contraer barra lateral" aria-label="Contraer barra lateral" onClick={props.onToggleCollapsed}>
+          <button className="icon-btn quiet desktop-only" title={`Contraer barra lateral (${MOD}\\)`} aria-label="Contraer barra lateral" onClick={props.onToggleCollapsed}>
             <IconPanel size={16} />
           </button>
+          {props.drawerOpen && (
+            <button className="mobile-only drawer-close" onClick={props.onCloseDrawer} aria-label="Cerrar barra lateral" title="Cerrar">
+              <IconClose size={16} />
+            </button>
+          )}
         </div>
       </div>
 
       <div className="search-wrap">
-        <IconSearch size={15} />
+        <IconSearch size={16} />
         <input
           className="search"
-          placeholder="Buscar"
+          placeholder="Buscar notas…"
+          aria-label="Buscar en todas las notas, encabezados, etiquetas y secciones"
+          title="Buscar en notas, encabezados, etiquetas y secciones"
           value={props.query}
           onChange={(e) => props.onQuery(e.target.value)}
         />
       </div>
 
       <div className="action-stack">
-        <button className="pill" onClick={props.onTodos}>
-          Pendientes {props.todoCount ? `(${props.todoCount})` : ''}
+        <button className="side-action" onClick={props.onTodos} title="Pendientes">
+          <IconTodos size={16} />
+          <span>Pendientes</span>
+          {props.todoCount > 0 && <em>{props.todoCount}</em>}
         </button>
-        <button className="pill" onClick={() => props.onCreateNote(selected)}>Nueva nota</button>
-        <button className="pill" onClick={props.onCapture}>Captura rápida</button>
+        <button className="side-action" onClick={() => props.onCreateNote(selected)} title="Nueva nota">
+          <IconPlus size={16} />
+          <span>Nueva nota</span>
+        </button>
+        <button className="side-action" onClick={props.onCapture} title={`Captura rápida (${MOD}K)`}>
+          <IconCapture size={16} />
+          <span>Captura rápida</span>
+        </button>
       </div>
 
-      {props.tags.length > 0 && (
-        <div className="tag-row">
-          {props.tags.map((item) => (
-            <button key={item} className={`pill ${props.tag === item ? 'active' : ''}`} onClick={() => props.onTag(props.tag === item ? null : item)}>
-              #{item}
-            </button>
-          ))}
+      {showPinned && (
+        <div className="pinned-pane">
+          <button
+            className="pinned-toggle"
+            onClick={props.onTogglePinnedCollapsed}
+            aria-expanded={!props.pinnedCollapsed}
+          >
+            <IconChevron size={14} className={`section-chevron ${props.pinnedCollapsed ? 'closed' : 'open'}`} />
+            <span className="group-label">Destacadas</span>
+          </button>
+          {!props.pinnedCollapsed && (
+            <div className="pinned-list">
+              {pinnedFolderItems.map((path) => (
+                <button
+                  key={`folder-${path || 'sin-seccion'}`}
+                  className="pinned-item"
+                  style={{ ['--section' as string]: sectionColor(path, props.sectionColors) }}
+                  onClick={() => props.onSelectFolder(path)}
+                >
+                  <span className="section-dot" />
+                  <span>{sectionLabel(path)}</span>
+                </button>
+              ))}
+              {pinnedNoteItems.map((note) => (
+                <button
+                  key={`note-${note.id}`}
+                  className={`pinned-item ${props.currentId === note.id ? 'active' : ''}`}
+                  onClick={() => props.onOpenNote(note)}
+                >
+                  <IconStar size={13} />
+                  <span>{note.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
       {!filtering && (
         <div className="section-pane">
           <div className="folder-toolbar">
-            <span className="muted">Secciones</span>
+            <span className="group-label">Secciones</span>
             <button className="text-btn folder-add" onClick={() => props.onCreateFolder()} title="Nueva sección">
-              <IconFolderPlus size={15} />
+              <IconFolderPlus size={16} />
               Sección
             </button>
           </div>
@@ -158,90 +231,153 @@ function SidebarExpanded(props: SidebarProps) {
             label="Sin sección"
             count={notesInFolder(props.notes.filter((note) => !note.deleted), '').length}
             selected={selected === ''}
+            collapsed={unfiledCollapsed}
+            pinned={props.pinnedFolders.includes('')}
+            color={sectionColor('', props.sectionColors)}
             onSelect={() => props.onSelectFolder('')}
+            onToggle={() => props.onToggleFolder(UNFILED_COLLAPSE_KEY)}
             onCreateNote={() => props.onCreateNote('')}
+            onTogglePin={() => props.onTogglePinFolder('')}
             onMoveNote={(note) => props.onMoveNote(note, '')}
             notes={props.notes}
           />
           {sections.map((section) => (
-            <div key={section.path} className="section-group">
-              <SectionRow
-                path={section.path}
-                label={section.path}
-                count={folderNoteCount(props.notes, section.path)}
-                selected={selected === section.path}
-                onSelect={() => props.onSelectFolder(section.path)}
-                onCreateNote={() => props.onCreateNote(section.path)}
-                onCreateSubsection={canCreateSubsection(section.path) ? () => props.onCreateFolder(section.path) : undefined}
-                onRename={() => props.onRenameFolder(section.path)}
-                onDelete={() => props.onDeleteFolder(section.path)}
-                onMoveNote={(note) => props.onMoveNote(note, section.path)}
-                notes={props.notes}
-              />
-              {childSections(props.folders, section.path).map((child) => (
-                <SectionRow
-                  key={child.path}
-                  path={child.path}
-                  label={subsectionLabel(child.path, section.path)}
-                  count={folderNoteCount(props.notes, child.path)}
-                  selected={selected === child.path}
-                  subsection
-                  onSelect={() => props.onSelectFolder(child.path)}
-                  onCreateNote={() => props.onCreateNote(child.path)}
-                  onRename={() => props.onRenameFolder(child.path)}
-                  onDelete={() => props.onDeleteFolder(child.path)}
-                  onMoveNote={(note) => props.onMoveNote(note, child.path)}
-                  notes={props.notes}
-                />
-              ))}
-            </div>
+            <SectionBranch
+              key={section.path}
+              folder={section}
+              folders={props.folders}
+              notes={props.notes}
+              selected={selected}
+              collapsedFolders={props.collapsedFolders}
+              sectionColors={props.sectionColors}
+              pinnedFolders={props.pinnedFolders}
+              onSelectFolder={props.onSelectFolder}
+              onToggleFolder={props.onToggleFolder}
+              onCreateNote={props.onCreateNote}
+              onCreateFolder={props.onCreateFolder}
+              onRenameFolder={props.onRenameFolder}
+              onDeleteFolder={props.onDeleteFolder}
+              onMoveNote={props.onMoveNote}
+              onTogglePinFolder={props.onTogglePinFolder}
+              onSetSectionColor={props.onSetSectionColor}
+            />
           ))}
         </div>
       )}
 
-      <div
-        className="note-list"
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          const id = e.dataTransfer.getData('text/note-id');
-          const note = props.notes.find((item) => item.id === id);
-          if (note) props.onMoveNote(note, filtering ? '' : selected);
-        }}
-      >
-        <div className="pages-toolbar">
-          <span className="muted">{filtering ? 'Resultados' : `Notas · ${sectionLabel(selected)}`}</span>
-          {!filtering && (
-            <button className="text-btn folder-add" onClick={() => props.onCreateNote(selected)} title="Nueva nota en esta sección">
-              <IconPlus size={14} />
-              Nota
-            </button>
-          )}
-        </div>
-        {pageNotes.length === 0 && (
-          <p className="muted empty-pages">{filtering ? 'Sin resultados' : 'No hay notas en esta sección.'}</p>
-        )}
-        {pageNotes.map((note) => (
-          <NoteRow
-            key={note.id}
-            note={note}
-            active={props.currentId === note.id}
-            folders={folderPaths}
-            showFolder={filtering}
-            accent={sectionColor(note.folder)}
-            onOpen={() => props.onOpenNote(note)}
-            onMove={(folder) => props.onMoveNote(note, folder)}
-          />
-        ))}
-      </div>
+      {!filtering && selectedCollapsed && (
+        <p className="muted empty-pages">Esta sección está plegada.</p>
+      )}
 
-      <div className="nav-row sidebar-foot">
-        <button className="text-btn" onClick={props.onSettings}>Ajustes</button>
-        <button className="text-btn" onClick={props.onSync}>
-          <IconSync size={14} /> Sincronizar
+      {showPages && (
+        <div
+          className="note-list"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            const id = e.dataTransfer.getData('text/note-id');
+            const note = props.notes.find((item) => item.id === id);
+            if (note) props.onMoveNote(note, filtering ? '' : selected);
+          }}
+        >
+          <div className="pages-toolbar">
+            <span className="group-label">{filtering ? 'Resultados' : sectionLabel(selected)}</span>
+            {!filtering && (
+              <button className="text-btn folder-add" onClick={() => props.onCreateNote(selected)} title="Nueva nota en esta sección">
+                <IconPlus size={16} />
+                Nota
+              </button>
+            )}
+          </div>
+          {pageNotes.length === 0 && (
+            <p className="muted empty-pages">{filtering ? 'Sin resultados' : 'Aún no hay notas aquí.'}</p>
+          )}
+          {pageNotes.map((note) => (
+            <NoteRow
+              key={note.id}
+              note={note}
+              active={props.currentId === note.id}
+              folders={folderPaths}
+              showFolder={filtering}
+              pinned={props.pinnedNotes.includes(note.id)}
+              accent={sectionColor(note.folder, props.sectionColors)}
+              onOpen={() => props.onOpenNote(note)}
+              onMove={(folder) => props.onMoveNote(note, folder)}
+              onDuplicate={() => props.onDuplicateNote(note)}
+              onExport={() => props.onExportNote(note)}
+              onDelete={() => props.onDeleteNote(note)}
+              onTogglePin={() => props.onTogglePinNote(note)}
+            />
+          ))}
+        </div>
+      )}
+
+      <div className="sidebar-foot">
+        <button className="side-action" onClick={props.onSettings} title="Ajustes">
+          <IconSettings size={16} />
+          <span>Ajustes</span>
         </button>
-        <span className="sync-status">{syncLabel(props.syncStatus, props.syncMessage)}</span>
+        <button className="side-action" onClick={props.onSync} title="Sincronizar">
+          <IconSync size={16} />
+          <span>Sincronizar</span>
+          {syncLabel(props.syncStatus, props.syncMessage) ? <em>{syncLabel(props.syncStatus, props.syncMessage)}</em> : null}
+        </button>
       </div>
     </aside>
+  );
+}
+
+function SectionBranch(props: {
+  folder: Folder;
+  folders: Folder[];
+  notes: Note[];
+  selected: string;
+  collapsedFolders: string[];
+  sectionColors: Record<string, string>;
+  pinnedFolders: string[];
+  onSelectFolder: (folder: string) => void;
+  onToggleFolder: (path: string) => void;
+  onCreateNote: (folder?: string) => void;
+  onCreateFolder: (parent?: string) => void;
+  onRenameFolder: (path: string) => void;
+  onDeleteFolder: (path: string) => void;
+  onMoveNote: (note: Note, folder: string) => void;
+  onTogglePinFolder: (path: string) => void;
+  onSetSectionColor: (path: string, color: string | null) => void;
+}) {
+  const children = childSections(props.folders, props.folder.path);
+  const collapsed = props.collapsedFolders.includes(props.folder.path);
+  const depth = folderDepth(props.folder.path);
+  return (
+    <div className="section-group">
+      <SectionRow
+        path={props.folder.path}
+        label={props.folder.path.split('/').pop() ?? props.folder.path}
+        count={folderNoteCount(props.notes, props.folder.path)}
+        selected={props.selected === props.folder.path}
+        subsection={depth > 1}
+        depth={depth}
+        collapsed={collapsed}
+        pinned={props.pinnedFolders.includes(props.folder.path)}
+        color={sectionColor(props.folder.path, props.sectionColors)}
+        onSelect={() => props.onSelectFolder(props.folder.path)}
+        onToggle={() => props.onToggleFolder(props.folder.path)}
+        onCreateNote={() => props.onCreateNote(props.folder.path)}
+        onCreateSubsection={canCreateSubsection(props.folder.path) ? () => props.onCreateFolder(props.folder.path) : undefined}
+        onRename={() => props.onRenameFolder(props.folder.path)}
+        onDelete={() => props.onDeleteFolder(props.folder.path)}
+        onTogglePin={() => props.onTogglePinFolder(props.folder.path)}
+        onSetColor={(color) => props.onSetSectionColor(props.folder.path, color)}
+        onMoveNote={(note) => props.onMoveNote(note, props.folder.path)}
+        notes={props.notes}
+      />
+      {!collapsed && children.map((child) => (
+        <SectionBranch
+          key={child.path}
+          {...props}
+          folder={child}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -251,20 +387,27 @@ function SectionRow(props: {
   count: number;
   selected: boolean;
   subsection?: boolean;
+  depth?: number;
+  collapsed: boolean;
+  pinned?: boolean;
+  color: string;
   notes: Note[];
   onSelect: () => void;
+  onToggle: () => void;
   onCreateNote: () => void;
   onCreateSubsection?: () => void;
   onRename?: () => void;
   onDelete?: () => void;
+  onTogglePin: () => void;
+  onSetColor?: (color: string | null) => void;
   onMoveNote: (note: Note) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const color = sectionColor(props.path);
+  const indent = Math.max(0, (props.depth ?? 1) - 1);
   return (
     <div
       className={`section-row ${props.selected ? 'selected' : ''} ${props.subsection ? 'subsection' : ''}`}
-      style={{ ['--section' as string]: color }}
+      style={{ ['--section' as string]: props.color, marginLeft: indent ? `${indent * 0.7}rem` : undefined }}
       onDragOver={(e) => {
         e.preventDefault();
         e.currentTarget.classList.add('drop-target');
@@ -278,28 +421,68 @@ function SectionRow(props: {
         if (note) props.onMoveNote(note);
       }}
     >
+      <button
+        className="section-chevron-btn"
+        title={props.collapsed ? 'Expandir' : 'Contraer'}
+        aria-label={props.collapsed ? `Expandir ${props.label}` : `Contraer ${props.label}`}
+        aria-expanded={!props.collapsed}
+        onClick={props.onToggle}
+      >
+        <IconChevron size={14} className={`section-chevron ${props.collapsed ? 'closed' : 'open'}`} />
+      </button>
       <button className="section-toggle" onClick={props.onSelect}>
         <span className="section-dot" />
         <strong>{props.label}</strong>
+        {props.pinned && <IconStar size={12} />}
         <span className="folder-count">{props.count}</span>
       </button>
       <div className="folder-actions">
         <button className="icon-btn quiet" title="Nueva nota en esta sección" onClick={props.onCreateNote}>
-          <IconPlus size={14} />
+          <IconPlus size={16} />
         </button>
-        {(props.onRename || props.onDelete || props.onCreateSubsection) && (
-          <button className="icon-btn quiet" title="Más acciones" onClick={() => setMenuOpen((open) => !open)}>
-            <IconMore size={14} />
-          </button>
-        )}
+        <button className="icon-btn quiet" title="Más acciones" onClick={() => setMenuOpen((open) => !open)}>
+          <IconMore size={16} />
+        </button>
       </div>
       {menuOpen && (
         <RowMenu onClose={() => setMenuOpen(false)}>
+          <button onClick={() => { setMenuOpen(false); props.onTogglePin(); }}>
+            <IconStar size={16} />
+            {props.pinned ? 'Quitar de destacadas' : 'Destacar'}
+          </button>
+          {props.onSetColor && (
+            <>
+              <span className="menu-label">Color</span>
+              <div className="color-row">
+                {SECTION_PALETTE.map((item) => (
+                  <button
+                    key={item.id}
+                    className={`color-swatch ${props.color === item.value ? 'active' : ''}`}
+                    title={item.label}
+                    aria-label={item.label}
+                    style={{ background: item.value }}
+                    onClick={() => { setMenuOpen(false); props.onSetColor?.(item.value); }}
+                  />
+                ))}
+                <button className="text-btn color-reset" onClick={() => { setMenuOpen(false); props.onSetColor?.(null); }}>
+                  Auto
+                </button>
+              </div>
+            </>
+          )}
           {props.onCreateSubsection && (
-            <button onClick={() => { setMenuOpen(false); props.onCreateSubsection?.(); }}>Nueva subsección</button>
+            <button onClick={() => { setMenuOpen(false); props.onCreateSubsection?.(); }}>
+              <IconFolderPlus size={16} />
+              Nueva subsección
+            </button>
           )}
           {props.onRename && <button onClick={() => { setMenuOpen(false); props.onRename?.(); }}>Renombrar</button>}
-          {props.onDelete && <button onClick={() => { setMenuOpen(false); props.onDelete?.(); }}>Eliminar sección</button>}
+          {props.onDelete && (
+            <button className="danger-item" onClick={() => { setMenuOpen(false); props.onDelete?.(); }}>
+              <IconTrash size={16} />
+              Eliminar sección
+            </button>
+          )}
         </RowMenu>
       )}
     </div>
@@ -311,11 +494,18 @@ function NoteRow(props: {
   active: boolean;
   folders: string[];
   showFolder?: boolean;
+  pinned: boolean;
   accent: string;
   onOpen: () => void;
   onMove: (folder: string) => void;
+  onDuplicate: () => void;
+  onExport: () => void;
+  onDelete: () => void;
+  onTogglePin: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   return (
     <div
       className={`note-item-wrap ${props.active ? 'active' : ''}`}
@@ -327,24 +517,57 @@ function NoteRow(props: {
       }}
     >
       <button className={`note-item ${props.active ? 'active' : ''}`} onClick={props.onOpen}>
-        <strong>{props.note.title}</strong>
+        <strong>
+          {props.pinned && <IconStar size={12} />}
+          {props.note.title}
+        </strong>
         <span>
           {props.showFolder ? `${sectionLabel(props.note.folder)} · ` : ''}
-          {new Date(props.note.updated).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })}
+          {formatNoteDate(props.note.updated)}
         </span>
       </button>
-      <button className="icon-btn quiet note-more" title="Mover nota" onClick={() => setMenuOpen((open) => !open)}>
-        <IconMore size={14} />
+      <button className="icon-btn quiet note-more" title="Acciones de la nota" onClick={() => { setMenuOpen((open) => !open); setMoveOpen(false); setConfirmDelete(false); }}>
+        <IconMore size={16} />
       </button>
       {menuOpen && (
-        <RowMenu onClose={() => setMenuOpen(false)}>
-          <span className="muted">Mover a…</span>
-          <button onClick={() => { setMenuOpen(false); props.onMove(''); }}>Sin sección</button>
-          {props.folders.map((folder) => (
-            <button key={folder} onClick={() => { setMenuOpen(false); props.onMove(folder); }}>
-              {folder}
+        <RowMenu onClose={() => { setMenuOpen(false); setMoveOpen(false); setConfirmDelete(false); }}>
+          <button onClick={() => { setMenuOpen(false); props.onTogglePin(); }}>
+            <IconStar size={16} />
+            {props.pinned ? 'Quitar de destacadas' : 'Destacar'}
+          </button>
+          <button onClick={() => setMoveOpen((open) => !open)}>
+            <IconMove size={16} />
+            Mover a…
+          </button>
+          {moveOpen && (
+            <div className="menu-sub">
+              <button onClick={() => { setMenuOpen(false); props.onMove(''); }}>Sin sección</button>
+              {props.folders.map((folder) => (
+                <button key={folder} onClick={() => { setMenuOpen(false); props.onMove(folder); }}>
+                  {folder}
+                </button>
+              ))}
+            </div>
+          )}
+          <button onClick={() => { setMenuOpen(false); props.onDuplicate(); }}>
+            <IconCopy size={16} />
+            Duplicar
+          </button>
+          <button onClick={() => { setMenuOpen(false); props.onExport(); }}>
+            <IconDownload size={16} />
+            Exportar (.md)
+          </button>
+          {confirmDelete ? (
+            <button className="danger-item" onClick={() => { setMenuOpen(false); props.onDelete(); }}>
+              <IconTrash size={16} />
+              Confirmar eliminación
             </button>
-          ))}
+          ) : (
+            <button className="danger-item" onClick={() => setConfirmDelete(true)}>
+              <IconTrash size={16} />
+              Eliminar
+            </button>
+          )}
         </RowMenu>
       )}
     </div>
@@ -360,7 +583,7 @@ function RowMenu(props: { children: ReactNode; onClose: () => void }) {
     const anchor = menu?.parentElement;
     if (!menu || !anchor) return;
     const rect = anchor.getBoundingClientRect();
-    const width = Math.max(168, menu.offsetWidth);
+    const width = Math.max(188, menu.offsetWidth);
     const height = menu.offsetHeight;
     const left = Math.min(rect.right - width, window.innerWidth - width - 8);
     const below = rect.bottom + 4;
@@ -385,4 +608,12 @@ function syncLabel(status: SyncStatus, message: string) {
   if (status === 'ok') return 'Al día';
   if (status === 'offline') return 'Sin conexión';
   return '';
+}
+
+function formatNoteDate(value: string) {
+  const date = new Date(value);
+  const now = new Date();
+  const sameDay = date.toDateString() === now.toDateString();
+  if (sameDay) return date.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+  return date.toLocaleDateString('es', { day: 'numeric', month: 'short' });
 }
