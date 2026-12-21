@@ -165,11 +165,16 @@ export function saveAppSettings(settings: AppSettings): void {
 export function loadGithubSettings(): GithubSettings {
   try {
     const raw = localStorage.getItem(GITHUB_KEY);
-    if (!raw) return { repo: '', branch: 'main', token: '' };
+    if (!raw) return { repo: '', branch: 'main', token: '', autoSync: true };
     const parsed = JSON.parse(raw) as GithubSettings;
-    return { repo: parsed.repo ?? '', branch: parsed.branch || 'main', token: parsed.token ?? '' };
+    return {
+      repo: parsed.repo ?? '',
+      branch: parsed.branch || 'main',
+      token: parsed.token ?? '',
+      autoSync: parsed.autoSync !== false,
+    };
   } catch {
-    return { repo: '', branch: 'main', token: '' };
+    return { repo: '', branch: 'main', token: '', autoSync: true };
   }
 }
 
