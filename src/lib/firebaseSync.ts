@@ -81,9 +81,24 @@ export function formatCloudStatus(state: FirebaseSyncState, surface: 'sidebar' |
   if (!state.online || state.status === 'offline') {
     return surface === 'settings' ? 'Sin conexión · se sincronizará al volver' : 'Sin conexión';
   }
-  if (state.status === 'syncing' || state.pending) return 'Sincronizando…';
   if (state.status === 'error') return state.message || 'Error al sincronizar';
-  return 'En tiempo real';
+  if (state.status === 'syncing' || state.pending) return 'Guardando…';
+  return surface === 'settings' ? 'Conectado' : 'Al día';
+}
+
+export function cloudErrorMessage(error: unknown): string {
+  const code = errorCode(error);
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  if (code.includes('permission-denied') || /permission/i.test(raw)) {
+    return 'No hay permiso para sincronizar. Revisa las reglas de Firestore.';
+  }
+  if (code.includes('unauthenticated') || code.includes('auth/')) {
+    return 'La sesión expiró. Vuelve a iniciar sesión.';
+  }
+  if (code.includes('unavailable') || code.includes('network')) {
+    return 'Sin conexión';
+  }
+  return raw || 'Error al sincronizar';
 }
 
 export class FirebaseSyncEngine {
@@ -100,8 +115,12 @@ export class FirebaseSyncEngine {
   private remoteWorkspace: CloudWorkspace | null = null;
   private pendingNoteIds = new Set<string>();
   private pendingFolderPaths = new Set<string>();
+  private dirtyNoteIds = new Set<string>();
+  private dirtyFolderPaths = new Set<string>();
   private paused = false;
   private applyingRemote = false;
+  private mergingRemote = false;
+  private queuedRemote = false;
   private migrating = false;
   private started = false;
   private writing = false;
@@ -153,10 +172,12 @@ export class FirebaseSyncEngine {
   }
 
   notifyLocalChange(): void {
+    this.markUnsentLocalEdits();
     this.scheduleWrite(FIRESTORE_WRITE_DEBOUNCE_MS);
   }
 
   notifyStructuralChange(): void {
+    this.markUnsentLocalEdits();
     this.scheduleWrite(FIRESTORE_STRUCTURAL_DEBOUNCE_MS);
   }
 
@@ -167,6 +188,7 @@ export class FirebaseSyncEngine {
   pause(): void {
     this.paused = true;
     this.clearWriteTimer();
+    this.refreshStatus();
   }
 
   resume(): void {
@@ -226,8 +248,7 @@ export class FirebaseSyncEngine {
         void this.handleUser(user);
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'No se pudo iniciar Firebase';
-      this.setState({ status: 'error', message, configured: true });
+      this.setState({ status: 'error', message: cloudErrorMessage(error), configured: true, pending: false });
     }
   }
 
@@ -237,6 +258,10 @@ export class FirebaseSyncEngine {
     this.remoteNotes.clear();
     this.remoteFolders.clear();
     this.remoteWorkspace = null;
+    this.pendingNoteIds.clear();
+    this.pendingFolderPaths.clear();
+    this.dirtyNoteIds.clear();
+    this.dirtyFolderPaths.clear();
     if (!user || !this.db) {
       this.setState({
         signedIn: false,
@@ -252,7 +277,8 @@ export class FirebaseSyncEngine {
       signedIn: true,
       user: { uid: user.uid, email: user.email, displayName: user.displayName },
       status: 'syncing',
-      message: 'Sincronizando…',
+      message: 'Guardando…',
+      pending: true,
     });
 
     try {
@@ -260,8 +286,7 @@ export class FirebaseSyncEngine {
       this.listen(user.uid);
       this.refreshStatus();
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Error al sincronizar';
-      this.setState({ status: 'error', message, pending: true });
+      this.setWriteError(error);
     }
   }
 
@@ -289,7 +314,7 @@ export class FirebaseSyncEngine {
         this.refreshStatus(snapshot.metadata.fromCache && !this.online());
       },
       (error) => {
-        this.setState({ status: 'error', message: error.message, pending: true });
+        this.setWriteError(error);
       },
     );
 
@@ -314,7 +339,7 @@ export class FirebaseSyncEngine {
         void this.applyRemoteSnapshot();
       },
       (error) => {
-        this.setState({ status: 'error', message: error.message, pending: true });
+        this.setWriteError(error);
       },
     );
 
@@ -329,7 +354,7 @@ export class FirebaseSyncEngine {
         void this.applyRemoteSnapshot();
       },
       (error) => {
-        this.setState({ status: 'error', message: error.message, pending: true });
+        this.setWriteError(error);
       },
     );
 
@@ -339,7 +364,7 @@ export class FirebaseSyncEngine {
   private async migrateLocalWorkspace(uid: string): Promise<void> {
     if (!this.db) return;
     this.migrating = true;
-    this.setState({ status: 'syncing', message: 'Sincronizando…', pending: true });
+    this.setState({ status: 'syncing', message: 'Guardando…', pending: true });
     try {
       const [noteSnap, folderSnap, workspaceSnap] = await Promise.all([
         getDocs(collection(this.db, 'users', uid, 'notes')),
@@ -368,7 +393,7 @@ export class FirebaseSyncEngine {
         remoteFolders,
         snapshot.metadata,
         this.remoteWorkspace,
-        { skipNoteIds: snapshot.skipNoteIds, activeNoteId: snapshot.activeNoteId },
+        this.mergeContext(snapshot),
         { firstSync },
       );
 
@@ -378,73 +403,21 @@ export class FirebaseSyncEngine {
         metadata: merged.metadata,
       });
       await this.commitUploads(uid, merged.noteUploads, merged.folderUploads, merged.uploadMetadata ? merged.metadata : null);
+      await this.clearCommittedDirty(merged.noteUploads, merged.folderUploads);
       saveMigratedUid(uid);
     } finally {
       this.migrating = false;
+      this.setState({ pending: this.hasPendingWork() });
     }
   }
 
   private async applyRemoteSnapshot(): Promise<void> {
-    if (!this.user || this.migrating || this.applyingRemote) return;
-    const snapshot = this.host.getSnapshot();
-    const merged = mergeWorkspaceState(
-      snapshot.notes,
-      [...this.remoteNotes.values()],
-      snapshot.folders,
-      [...this.remoteFolders.values()],
-      snapshot.metadata,
-      this.remoteWorkspace,
-      {
-        skipNoteIds: snapshot.skipNoteIds,
-        activeNoteId: snapshot.activeNoteId,
-        pendingNoteIds: this.pendingNoteIds,
-        pendingFolderPaths: this.pendingFolderPaths,
-      },
-    );
-
-    const notesChanged = !sameNotes(snapshot.notes, merged.notes);
-    const foldersChanged = !sameFolders(snapshot.folders, merged.folders);
-    const metadataChanged = snapshot.metadata.updated !== merged.metadata.updated
-      || JSON.stringify(workspaceToCloud(snapshot.metadata)) !== JSON.stringify(workspaceToCloud(merged.metadata));
-
-    if (notesChanged || foldersChanged || metadataChanged) {
-      this.applyingRemote = true;
-      try {
-        await this.host.applyRemote({
-          notes: merged.notes,
-          folders: merged.folders,
-          metadata: merged.metadata,
-        });
-      } finally {
-        this.applyingRemote = false;
-      }
-    }
-
-    if ((merged.noteUploads.length || merged.folderUploads.length || merged.uploadMetadata) && !this.paused) {
-      this.scheduleWrite(FIRESTORE_STRUCTURAL_DEBOUNCE_MS);
-    }
-    this.refreshStatus();
-  }
-
-  private scheduleWrite(delayMs: number): void {
-    if (!this.user || this.applyingRemote) return;
-    this.setState({ pending: true, status: this.online() ? 'syncing' : 'offline' });
-    if (this.paused) return;
-    this.clearWriteTimer();
-    this.writeTimer = setTimeout(() => {
-      this.writeTimer = null;
-      void this.flushWrites();
-    }, delayMs);
-  }
-
-  private async flushWrites(): Promise<void> {
-    if (!this.user || !this.db || this.paused || this.applyingRemote) return;
-    if (this.writing) {
-      this.queuedWrite = true;
+    if (!this.user || this.migrating) return;
+    if (this.mergingRemote) {
+      this.queuedRemote = true;
       return;
     }
-    this.writing = true;
-    this.setState({ status: this.online() ? 'syncing' : 'offline', pending: true, message: 'Sincronizando…' });
+    this.mergingRemote = true;
     try {
       const snapshot = this.host.getSnapshot();
       const merged = mergeWorkspaceState(
@@ -454,12 +427,81 @@ export class FirebaseSyncEngine {
         [...this.remoteFolders.values()],
         snapshot.metadata,
         this.remoteWorkspace,
-        {
-          skipNoteIds: snapshot.skipNoteIds,
-          activeNoteId: snapshot.activeNoteId,
-          pendingNoteIds: this.pendingNoteIds,
-          pendingFolderPaths: this.pendingFolderPaths,
-        },
+        this.mergeContext(snapshot),
+      );
+
+      const notesChanged = !sameNotes(snapshot.notes, merged.notes);
+      const foldersChanged = !sameFolders(snapshot.folders, merged.folders);
+      const metadataChanged = snapshot.metadata.updated !== merged.metadata.updated
+        || JSON.stringify(workspaceToCloud(snapshot.metadata)) !== JSON.stringify(workspaceToCloud(merged.metadata));
+
+      if (notesChanged || foldersChanged || metadataChanged) {
+        this.applyingRemote = true;
+        try {
+          await this.host.applyRemote({
+            notes: merged.notes,
+            folders: merged.folders,
+            metadata: merged.metadata,
+          });
+        } finally {
+          this.applyingRemote = false;
+        }
+      }
+
+      if ((merged.noteUploads.length || merged.folderUploads.length || merged.uploadMetadata) && !this.paused) {
+        this.scheduleWrite(FIRESTORE_STRUCTURAL_DEBOUNCE_MS);
+      }
+      this.refreshStatus();
+    } finally {
+      this.mergingRemote = false;
+      if (this.queuedRemote) {
+        this.queuedRemote = false;
+        void this.applyRemoteSnapshot();
+      }
+    }
+  }
+
+  private scheduleWrite(delayMs: number): void {
+    if (!this.user || this.applyingRemote) return;
+    this.setState({
+      pending: true,
+      status: this.online() ? 'syncing' : 'offline',
+      message: this.online() ? 'Guardando…' : 'Sin conexión',
+    });
+    if (this.paused) return;
+    this.clearWriteTimer();
+    this.writeTimer = setTimeout(() => {
+      this.writeTimer = null;
+      void this.flushWrites();
+    }, delayMs);
+  }
+
+  private async flushWrites(): Promise<void> {
+    if (!this.user || !this.db || this.paused) return;
+    if (this.applyingRemote) {
+      this.scheduleWrite(FIRESTORE_WRITE_DEBOUNCE_MS);
+      return;
+    }
+    if (this.writing) {
+      this.queuedWrite = true;
+      return;
+    }
+    this.writing = true;
+    this.setState({
+      status: this.online() ? 'syncing' : 'offline',
+      pending: true,
+      message: this.online() ? 'Guardando…' : 'Sin conexión',
+    });
+    try {
+      const snapshot = this.host.getSnapshot();
+      const merged = mergeWorkspaceState(
+        snapshot.notes,
+        [...this.remoteNotes.values()],
+        snapshot.folders,
+        [...this.remoteFolders.values()],
+        snapshot.metadata,
+        this.remoteWorkspace,
+        this.mergeContext(snapshot),
       );
       await this.commitUploads(
         this.user.uid,
@@ -467,17 +509,23 @@ export class FirebaseSyncEngine {
         merged.folderUploads,
         merged.uploadMetadata ? merged.metadata : null,
       );
-      this.setState({ pending: false });
+      await this.clearCommittedDirty(merged.noteUploads, merged.folderUploads);
+      this.dirtyNoteIds.clear();
+      this.dirtyFolderPaths.clear();
+      this.markUnsentLocalEdits();
+      this.setState({ pending: this.hasPendingWork() });
       this.refreshStatus();
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Error al sincronizar';
       if (!this.online()) this.notifyOffline();
-      else this.setState({ status: 'error', message, pending: true });
+      else this.setWriteError(error);
     } finally {
       this.writing = false;
       if (this.queuedWrite) {
         this.queuedWrite = false;
         this.scheduleWrite(FIRESTORE_WRITE_DEBOUNCE_MS);
+      } else {
+        this.setState({ pending: this.hasPendingWork() });
+        if (this.state.status !== 'error' && this.state.status !== 'offline') this.refreshStatus();
       }
     }
   }
@@ -489,6 +537,8 @@ export class FirebaseSyncEngine {
     metadata: OrgNotesMetadata | null,
   ): Promise<void> {
     if (!this.db) return;
+    const committedNoteIds = notes.map((note) => note.id);
+    const committedFolderPaths = folders.map((folder) => folder.path);
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
     for (const note of notes) {
       this.pendingNoteIds.add(note.id);
@@ -508,11 +558,106 @@ export class FirebaseSyncEngine {
       });
     }
 
-    for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
-      const batch = writeBatch(this.db);
-      for (const op of ops.slice(i, i + BATCH_LIMIT)) op(batch);
-      await batch.commit();
+    try {
+      for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
+        const batch = writeBatch(this.db);
+        for (const op of ops.slice(i, i + BATCH_LIMIT)) op(batch);
+        await batch.commit();
+      }
+      for (const note of notes) {
+        this.remoteNotes.set(note.id, note);
+        this.pendingNoteIds.delete(note.id);
+        this.dirtyNoteIds.delete(note.id);
+      }
+      for (const folder of folders) {
+        this.remoteFolders.set(folder.path, folder);
+        this.pendingFolderPaths.delete(folder.path);
+        this.dirtyFolderPaths.delete(folder.path);
+      }
+      if (metadata) this.remoteWorkspace = workspaceToCloud(metadata);
+    } catch (error) {
+      throw error;
+    } finally {
+      for (const id of committedNoteIds) this.pendingNoteIds.delete(id);
+      for (const path of committedFolderPaths) this.pendingFolderPaths.delete(path);
     }
+  }
+
+  private async clearCommittedDirty(notes: CloudNote[], folders: CloudFolder[]): Promise<void> {
+    if (!notes.length && !folders.length) return;
+    const snapshot = this.host.getSnapshot();
+    const committedNotes = new Map(notes.map((note) => [note.id, note]));
+    const committedFolders = new Map(folders.map((folder) => [folder.path, folder]));
+    let changed = false;
+
+    const nextNotes = snapshot.notes.map((note) => {
+      const committed = committedNotes.get(note.id);
+      if (!committed) return note;
+      if (note.updated !== committed.updated || note.body !== committed.body || note.title !== committed.title) {
+        return note;
+      }
+      if (!note.dirty && note.lastSyncedUpdated === committed.updated) return note;
+      changed = true;
+      this.dirtyNoteIds.delete(note.id);
+      return {
+        ...note,
+        dirty: false,
+        lastSyncedBody: committed.body,
+        lastSyncedTitle: committed.title,
+        lastSyncedUpdated: committed.updated,
+      };
+    });
+
+    const nextFolders = snapshot.folders.map((folder) => {
+      const committed = committedFolders.get(folder.path);
+      if (!committed) return folder;
+      if (folder.updated !== committed.updated || folder.deleted !== committed.deleted) return folder;
+      if (!folder.dirty) return folder;
+      changed = true;
+      this.dirtyFolderPaths.delete(folder.path);
+      return { ...folder, dirty: false };
+    });
+
+    if (!changed) return;
+    this.applyingRemote = true;
+    try {
+      await this.host.applyRemote({
+        notes: nextNotes,
+        folders: nextFolders,
+        metadata: snapshot.metadata,
+      });
+    } finally {
+      this.applyingRemote = false;
+    }
+  }
+
+  private mergeContext(snapshot: FirebaseSyncSnapshot) {
+    return {
+      skipNoteIds: snapshot.skipNoteIds,
+      activeNoteId: snapshot.activeNoteId,
+      pendingNoteIds: this.pendingNoteIds,
+      pendingFolderPaths: this.pendingFolderPaths,
+      dirtyNoteIds: this.dirtyNoteIds,
+      dirtyFolderPaths: this.dirtyFolderPaths,
+    };
+  }
+
+  private markUnsentLocalEdits(): void {
+    const snapshot = this.host.getSnapshot();
+    for (const note of snapshot.notes) {
+      if (note.dirty) this.dirtyNoteIds.add(note.id);
+    }
+    for (const folder of snapshot.folders) {
+      if (folder.dirty) this.dirtyFolderPaths.add(folder.path);
+    }
+  }
+
+  private hasPendingWork(): boolean {
+    return this.writeTimer !== null
+      || this.writing
+      || this.migrating
+      || this.pendingNoteIds.size > 0
+      || this.pendingFolderPaths.size > 0;
   }
 
   private refreshStatus(forceOffline = false): void {
@@ -522,18 +667,34 @@ export class FirebaseSyncEngine {
         message: 'Conectar nube',
         signedIn: Boolean(this.user),
         online: this.online(),
+        pending: false,
       });
       return;
     }
     if (forceOffline || !this.online()) {
-      this.setState({ status: 'offline', message: 'Sin conexión', online: false });
+      this.setState({ status: 'offline', message: 'Sin conexión', online: false, pending: this.hasPendingWork() });
       return;
     }
-    if (this.migrating || this.writing || this.state.pending) {
-      this.setState({ status: 'syncing', message: 'Sincronizando…', online: true });
+    if (this.state.status === 'error' && !this.hasPendingWork()) {
+      this.setState({ pending: false, online: true });
       return;
     }
-    this.setState({ status: 'synced', message: 'En tiempo real', online: true, pending: false });
+    if (this.hasPendingWork()) {
+      this.setState({ status: 'syncing', message: 'Guardando…', online: true, pending: true });
+      return;
+    }
+    this.setState({ status: 'synced', message: 'Al día', online: true, pending: false });
+  }
+
+  private setWriteError(error: unknown): void {
+    this.pendingNoteIds.clear();
+    this.pendingFolderPaths.clear();
+    this.setState({
+      status: 'error',
+      message: cloudErrorMessage(error),
+      pending: false,
+      online: this.online(),
+    });
   }
 
   private online(): boolean {
@@ -617,13 +778,18 @@ function folderToCloudDoc(folder: CloudFolder): CloudFolder {
 }
 
 function shouldFallbackToRedirect(error: unknown): boolean {
-  const code = typeof error === 'object' && error && 'code' in error ? String((error as { code: string }).code) : '';
+  const code = errorCode(error);
   return (
     code === 'auth/popup-blocked' ||
     code === 'auth/operation-not-supported-in-this-environment' ||
     code === 'auth/cancelled-popup-request' ||
     code === 'auth/web-storage-unsupported'
   );
+}
+
+function errorCode(error: unknown): string {
+  if (typeof error === 'object' && error && 'code' in error) return String((error as { code: string }).code);
+  return '';
 }
 
 function sameNotes(a: Note[], b: Note[]): boolean {
@@ -638,7 +804,8 @@ function sameNotes(a: Note[], b: Note[]): boolean {
         local.folder === note.folder &&
         local.slug === note.slug &&
         local.deleted === note.deleted &&
-        local.updated === note.updated,
+        local.updated === note.updated &&
+        local.dirty === note.dirty,
     );
   });
 }
@@ -648,7 +815,12 @@ function sameFolders(a: Folder[], b: Folder[]): boolean {
   const map = new Map(a.map((folder) => [folder.path, folder]));
   return b.every((folder) => {
     const local = map.get(folder.path);
-    return Boolean(local && local.deleted === folder.deleted && local.updated === folder.updated);
+    return Boolean(
+      local &&
+        local.deleted === folder.deleted &&
+        local.updated === folder.updated &&
+        local.dirty === folder.dirty,
+    );
   });
 }
 

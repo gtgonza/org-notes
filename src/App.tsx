@@ -979,6 +979,7 @@ function NoteView(props: {
         {showEdit && (
           <section className="pane">
             <LineEditor
+              key={note.id}
               body={note.body}
               notes={props.notes}
               sectionColors={props.sectionColors}
@@ -1035,6 +1036,10 @@ function LineEditor(props: {
   const [dateDismissed, setDateDismissed] = useState(false);
   const [pickingDate, setPickingDate] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    setActive((current) => Math.min(current, Math.max(0, lines.length - 1)));
+  }, [props.body, lines.length]);
 
   useEffect(() => {
     const el = inputRef.current;

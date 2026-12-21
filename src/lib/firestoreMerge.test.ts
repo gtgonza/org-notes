@@ -132,7 +132,7 @@ describe('firestore merge and migration', () => {
     expect(kept.upload).toBe(true);
   });
 
-  it('does not clobber the note being typed even if remote is newer', () => {
+  it('does not clobber an unsent local edit even if remote is newer', () => {
     const local = note({
       id: 'inbox',
       title: 'Inbox',
@@ -145,9 +145,55 @@ describe('firestore merge and migration', () => {
       body: '# Inbox\notro dispositivo\n',
       updated: '2026-01-05T00:00:00.000Z',
     });
-    const merged = mergeNote(local, remote, { activeNoteId: 'inbox' });
+    const merged = mergeNote(local, remote, { activeNoteId: 'inbox', dirtyNoteIds: ['inbox'] });
     expect(merged.note?.body).toContain('estoy escribiendo');
     expect(merged.note?.dirty).toBe(true);
+  });
+
+  it('applies a newer remote edit to the open note once the local write is no longer in flight', () => {
+    const local = note({
+      id: 'inbox',
+      title: 'Inbox',
+      body: '# Inbox\nescritorio\n',
+      updated: '2026-01-02T00:00:00.000Z',
+      dirty: true,
+    });
+    const remote = cloud({
+      id: 'inbox',
+      title: 'Inbox',
+      body: '# Inbox\nteléfono\n',
+      updated: '2026-01-05T00:00:00.000Z',
+    });
+    const merged = mergeNote(local, remote, { activeNoteId: 'inbox' });
+    expect(merged.note?.body).toContain('teléfono');
+    expect(merged.note?.dirty).toBe(false);
+    expect(merged.upload).toBe(false);
+  });
+
+  it('does not re-upload a stale open note over a newer remote edit', () => {
+    const local = note({
+      id: 'inbox',
+      title: 'Inbox',
+      body: '# Inbox\ncopia vieja del escritorio\n',
+      updated: '2026-01-02T00:00:00.000Z',
+      dirty: true,
+    });
+    const remote = cloud({
+      id: 'inbox',
+      body: '# Inbox\nedición nueva del teléfono\n',
+      updated: '2026-01-06T00:00:00.000Z',
+    });
+    const result = mergeWorkspaceState(
+      [local],
+      [remote],
+      [],
+      [],
+      metadata(),
+      null,
+      { activeNoteId: 'inbox' },
+    );
+    expect(result.notes[0]?.body).toContain('teléfono');
+    expect(result.noteUploads).toEqual([]);
   });
 
   it('keeps a local tombstone when a pending delete is still in the undo window', () => {

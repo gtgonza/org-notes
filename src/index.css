@@ -557,6 +557,38 @@ button {
   gap: 0.3rem;
 }
 
+.sync-indicator {
+  width: 0.48rem;
+  height: 0.48rem;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: 0 0 auto;
+}
+
+.sync-indicator.synced {
+  background: var(--ok);
+}
+
+.sync-indicator.syncing {
+  background: transparent;
+  border: 1.5px solid color-mix(in srgb, var(--muted) 70%, transparent);
+  border-top-color: var(--ink);
+  animation: sync-spin 0.7s linear infinite;
+}
+
+.sync-indicator.error {
+  background: var(--danger);
+}
+
+.sync-indicator.offline,
+.sync-indicator.idle {
+  background: var(--muted);
+}
+
+@keyframes sync-spin {
+  to { transform: rotate(360deg); }
+}
+
 .toggle-row {
   display: flex;
   align-items: center;
@@ -640,6 +672,7 @@ html.dark .section-chip select {
 
 .side-action svg { color: var(--muted); flex: none; }
 .side-action span { flex: 1; }
+.side-action .sync-indicator { flex: none; }
 .side-action em {
   font-style: normal;
   color: var(--muted);
@@ -1270,7 +1303,9 @@ button.mobile-only,
 }
 
 .cloud-status.synced { color: var(--ok); }
+.cloud-status.syncing { color: var(--muted); }
 .cloud-status.offline { color: var(--muted); }
+.cloud-status.error { color: var(--danger); }
 .cloud-error { color: var(--danger); }
 
 .config-toggle {
