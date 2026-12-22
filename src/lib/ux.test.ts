@@ -55,6 +55,7 @@ describe('empty note auto-discard', () => {
     expect(isUntouchedBlankDraft({ title: 'Nueva nota', body: '   \n' })).toBe(true);
     expect(isUntouchedBlankDraft({ title: 'Ideas', body: '# Nueva nota\n\n' })).toBe(false);
     expect(isUntouchedBlankDraft({ title: 'Nueva nota', body: '# Nueva nota\n\nHola' })).toBe(false);
+    expect(isUntouchedBlankDraft({ title: 'Nueva nota', body: '# Nueva nota\n' })).toBe(true);
   });
 
   it('discards only untouched registered drafts', () => {

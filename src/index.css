@@ -1485,6 +1485,26 @@ html.dark .overlay { background: rgba(0, 0, 0, 0.46); }
   width: min(34rem, 100%);
 }
 
+.modal.capture-modal {
+  width: min(32rem, 100%);
+}
+
+.modal.capture-modal h3 {
+  font-family: var(--note);
+}
+
+.capture-input {
+  min-height: 8.5rem;
+  resize: vertical;
+  font-family: var(--note);
+  font-size: 1.02rem;
+  line-height: 1.55;
+}
+
+.capture-input:focus {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
 .modal h3 {
   margin: 0 0 0.7rem;
   font-family: var(--serif);

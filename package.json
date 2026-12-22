@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit --pretty false",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "node e2e/list-keyboard.mjs"
+    "test:e2e": "node e2e/list-keyboard.mjs && node e2e/drafts-and-capture.mjs"
   },
   "dependencies": {
     "@tiptap/extension-link": "^3.35.3",

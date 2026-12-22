@@ -22,18 +22,23 @@ import {
   setMeta,
 } from './lib/db';
 import { starterFolders, starterNotes } from './lib/starter';
-import { assignNoteSlugs, createNote, createQuickCaptureNote, liveNotes, nowIso, touchNote } from './lib/notes';
+import { assignNoteSlugs, createNote, liveNotes, nowIso, touchNote } from './lib/notes';
+import { CAPTURE_SAVED_TOAST, createCapturedNote } from './lib/capture';
 import { homeHash, isLegacyInboxHash } from './lib/routes';
 import { memoryAfterNavigation, rememberOpenNote, resolveOpenNote, type OpenNoteMemory } from './lib/openNote';
 import {
   discardDraftNotes,
   draftsToDiscard,
   forgetDraft,
-  isUntouchedBlankDraft,
+  isGhostBlankDraft,
   loadDraftState,
   markDraftTouched,
+  notesToPersist,
   registerDraft,
   saveDraftState,
+  shouldIgnoreDraftEditorUpdate,
+  shouldMarkDraftTouched,
+  untouchedDraftIds,
 } from './lib/drafts';
 import { duplicateNote, softDeleteNote } from './lib/noteActions';
 import {
@@ -96,7 +101,8 @@ import { browseSectionFromBreadcrumb } from './lib/sectionNav';
 import { Sidebar } from './components/Sidebar';
 import { SectionPicker } from './components/SectionPicker';
 import { PendientesView, type PendientesMode } from './components/Pendientes';
-import { UndoToast } from './components/Toast';
+import { CaptureToast, UndoToast } from './components/Toast';
+import { CaptureModal } from './components/CaptureModal';
 import { LiveEditor } from './components/LiveEditor';
 import { FontSizeControl } from './components/FontSizeControl';
 import { SpellcheckPanel } from './components/SpellcheckPanel';
@@ -157,11 +163,15 @@ export default function App() {
   const [globalFold, setGlobalFold] = useState<GlobalFold>('all');
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureToast, setCaptureToast] = useState<{ id: string; slug: string } | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
   const [syncMessage, setSyncMessage] = useState('Conectar nube');
   const [cloudState, setCloudState] = useState<FirebaseSyncState | null>(null);
   const [undo, setUndo] = useState<DeleteUndo | null>(null);
   const saveTimer = useRef<number | null>(null);
+  const pendingSave = useRef<Note | null>(null);
+  const captureToastTimer = useRef<number | null>(null);
   const undoTimer = useRef<number | null>(null);
   const undoRef = useRef<DeleteUndo | null>(null);
   const notesRef = useRef<Note[]>([]);
@@ -172,6 +182,7 @@ export default function App() {
   const engineRef = useRef<FirebaseSyncEngine | null>(null);
   const applyingRemote = useRef(false);
   const metadataUpdatedRef = useRef(loadWorkspaceUpdated());
+  const discardEmptyDraftsRef = useRef<(keepId?: string | null) => Promise<Note[]>>(async () => []);
   notesRef.current = notes;
   foldersRef.current = folders;
   settingsRef.current = settings;
@@ -222,6 +233,10 @@ export default function App() {
       // Real navigation: the URL decides which note is open.
       openNoteRef.current = memoryAfterNavigation(notesRef.current, next.kind === 'note' ? next.slug : null);
       setRoute(next);
+      const keep = next.kind === 'note'
+        ? notesRef.current.find((note) => !note.deleted && (note.slug === next.slug || note.id === next.slug))?.id ?? null
+        : null;
+      void discardEmptyDraftsRef.current(keep);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -256,7 +271,10 @@ export default function App() {
       await saveFolders(storedFolders);
       const savedFolds = (await getMeta<Record<string, number[]>>('folds')) ?? {};
       const draftState = loadDraftState();
-      const leftover = draftsToDiscard(stored, draftState);
+      const leftover = [
+        ...draftsToDiscard(stored, draftState),
+        ...stored.filter((note) => isGhostBlankDraft(note)),
+      ].filter((note, index, list) => list.findIndex((item) => item.id === note.id) === index);
       if (leftover.length) {
         let nextDrafts = draftState;
         for (const note of leftover) {
@@ -265,10 +283,10 @@ export default function App() {
         }
         saveDraftState(nextDrafts);
         stored = discardDraftNotes(stored, leftover);
-        await saveNotes(stored);
+        await saveNotes(notesToPersist(stored, nextDrafts));
       }
       stored = assignNoteSlugs(stored);
-      await saveNotes(stored);
+      await saveNotes(notesToPersist(stored, loadDraftState()));
       setNotes(stored);
       setFolders(storedFolders);
       setFolds(savedFolds);
@@ -329,9 +347,17 @@ export default function App() {
       notesRef.current = updated;
       return updated;
     });
+    const drafts = loadDraftState();
+    if (notesToPersist([next], drafts).length === 0) return;
+    pendingSave.current = next;
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
-      void saveNote(next);
+      const pending = pendingSave.current;
+      pendingSave.current = null;
+      saveTimer.current = null;
+      if (!pending) return;
+      if (notesToPersist([pending], loadDraftState()).length === 0) return;
+      void saveNote(pending);
     }, 180);
     notifyLocalChange();
   }, [notifyLocalChange]);
@@ -339,7 +365,17 @@ export default function App() {
   const persistNow = useCallback(async (nextNotes: Note[], structural = false, holdSync = false) => {
     setNotes(nextNotes);
     notesRef.current = nextNotes;
-    await saveNotes(nextNotes);
+    const drafts = loadDraftState();
+    const ephemeralIds = new Set(untouchedDraftIds(nextNotes, drafts));
+    if (pendingSave.current && ephemeralIds.has(pendingSave.current.id)) {
+      pendingSave.current = null;
+      if (saveTimer.current) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+    }
+    await saveNotes(notesToPersist(nextNotes, drafts));
+    for (const id of ephemeralIds) await deleteNoteRecord(id);
     if (holdSync) return;
     if (structural) notifyStructuralChange();
     else notifyLocalChange();
@@ -357,6 +393,13 @@ export default function App() {
     saveDraftState(nextState);
     const next = discardDraftNotes(notesRef.current, discarded);
     const discardedIds = new Set(discarded.map((note) => note.id));
+    if (pendingSave.current && discardedIds.has(pendingSave.current.id)) {
+      pendingSave.current = null;
+      if (saveTimer.current) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+    }
     setSettings((s) => ({
       ...s,
       lastNoteId: s.lastNoteId && discardedIds.has(s.lastNoteId) ? keepId ?? null : s.lastNoteId,
@@ -366,12 +409,27 @@ export default function App() {
     return next;
   }, [persistNow]);
 
+  discardEmptyDraftsRef.current = discardEmptyDrafts;
+
+  const leaveUntouchedDraft = useCallback(async () => {
+    const currentId = currentIdRef.current;
+    const next = await discardEmptyDrafts();
+    if (currentId && !next.some((note) => note.id === currentId && !note.deleted)) {
+      go({ kind: 'home' });
+    }
+    return next;
+  }, [discardEmptyDrafts]);
+
   useEffect(() => {
     const onLeave = () => {
       void discardEmptyDrafts();
     };
     window.addEventListener('pagehide', onLeave);
-    return () => window.removeEventListener('pagehide', onLeave);
+    window.addEventListener('beforeunload', onLeave);
+    return () => {
+      window.removeEventListener('pagehide', onLeave);
+      window.removeEventListener('beforeunload', onLeave);
+    };
   }, [discardEmptyDrafts]);
 
   const persistFolders = useCallback(async (nextFolders: Folder[], holdSync = false) => {
@@ -432,9 +490,10 @@ export default function App() {
   const updateBody = useCallback(
     (note: Note, body: string) => {
       // Empty fallback: when the title heading is erased, the title becomes '' (shown as 'Sin título') and the slug falls back to the note's stable id, instead of keeping a stale title.
-      const touched = touchNote(note, { body, title: titleFromBody(body, '') });
       const drafts = loadDraftState();
-      if (drafts.ids.includes(note.id) && (body !== note.body || !isUntouchedBlankDraft(touched))) {
+      if (shouldIgnoreDraftEditorUpdate(note, body, drafts)) return;
+      const touched = touchNote(note, { body, title: titleFromBody(body, '') });
+      if (shouldMarkDraftTouched(note, body, drafts)) {
         saveDraftState(markDraftTouched(drafts, note.id));
       }
       const nextNotes = assignNoteSlugs(notesRef.current.map((item) => (item.id === touched.id ? touched : item)));
@@ -443,7 +502,7 @@ export default function App() {
       if (nextNotes.some((item) => item.id !== next.id && item.slug !== notesRef.current.find((prev) => prev.id === item.id)?.slug)) {
         notesRef.current = nextNotes;
         setNotes(nextNotes);
-        void saveNotes(nextNotes);
+        void saveNotes(notesToPersist(nextNotes, loadDraftState()));
       }
     },
     [persist],
@@ -451,10 +510,10 @@ export default function App() {
 
   const createBlank = useCallback(async (folder = '') => {
     const remaining = await discardEmptyDrafts();
-    const created = folder ? createNote('Nueva nota', remaining, undefined, folder) : createQuickCaptureNote(remaining);
+    const created = createNote('Nueva nota', remaining, undefined, folder);
+    saveDraftState(registerDraft(loadDraftState(), created.id));
     if (folder) await persistFolders(ensureFolderPath(folders, folder));
     await persistNow([...remaining, created]);
-    saveDraftState(registerDraft(loadDraftState(), created.id));
     setSettings((s) => ({
       ...s,
       selectedFolder: folder,
@@ -463,9 +522,27 @@ export default function App() {
     openNote(created);
   }, [discardEmptyDrafts, folders, openNote, persistFolders, persistNow]);
 
-  const createQuickCapture = useCallback(async () => {
-    await createBlank('');
-  }, [createBlank]);
+  const openQuickCapture = useCallback(() => {
+    setSwitcherOpen(false);
+    setCaptureOpen(true);
+  }, []);
+
+  const closeQuickCapture = useCallback(() => {
+    setCaptureOpen(false);
+  }, []);
+
+  const saveQuickCapture = useCallback(async (text: string) => {
+    const created = createCapturedNote(text, notesRef.current);
+    if (!created) return;
+    await persistNow([...notesRef.current, created], true);
+    setCaptureOpen(false);
+    setCaptureToast({ id: created.id, slug: created.slug || created.id });
+    if (captureToastTimer.current) window.clearTimeout(captureToastTimer.current);
+    captureToastTimer.current = window.setTimeout(() => {
+      setCaptureToast(null);
+      captureToastTimer.current = null;
+    }, 3200);
+  }, [persistNow]);
 
   const moveNote = useCallback(async (note: Note, folder: string) => {
     const moved = moveNoteToFolder(note, folder, notes);
@@ -483,14 +560,14 @@ export default function App() {
     const engine = new FirebaseSyncEngine({
       getSnapshot: () => {
         const drafts = loadDraftState();
-        const skipNoteIds = drafts.ids.filter((id) => !drafts.touched.includes(id));
+        const skipNoteIds = untouchedDraftIds(notesRef.current, drafts);
         return {
-          notes: notesRef.current,
+          notes: notesToPersist(notesRef.current, drafts),
           folders: foldersRef.current,
           metadata: metadataFromCloudState(
             settingsRef.current,
             foldersRef.current,
-            notesRef.current,
+            notesToPersist(notesRef.current, drafts),
             metadataUpdatedRef.current,
           ),
           dictionary: dictionaryRef.current,
@@ -501,10 +578,15 @@ export default function App() {
       applyRemote: async (result) => {
         applyingRemote.current = true;
         try {
-          const remoteNotes = assignNoteSlugs(result.notes);
+          const drafts = loadDraftState();
+          const ephemeral = notesRef.current.filter((note) => untouchedDraftIds([note], drafts).includes(note.id));
+          const remoteNotes = assignNoteSlugs([
+            ...result.notes.filter((note) => !ephemeral.some((draft) => draft.id === note.id)),
+            ...ephemeral,
+          ]);
           setNotes(remoteNotes);
           notesRef.current = remoteNotes;
-          await saveNotes(remoteNotes);
+          await saveNotes(notesToPersist(remoteNotes, drafts));
           setFolders(result.folders);
           foldersRef.current = result.folders;
           await saveFolders(result.folders);
@@ -552,6 +634,7 @@ export default function App() {
       if (e.key === 'Escape') {
         setSwitcherOpen(false);
         setSettingsOpen(false);
+        setCaptureOpen(false);
         setFolderDialog(null);
         setDrawerOpen(false);
       }
@@ -562,16 +645,18 @@ export default function App() {
       }
       if (isMod(e) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        void leaveUntouchedDraft();
         setSwitcherOpen(true);
       }
       if (isMod(e) && e.key.toLowerCase() === 'p') {
         e.preventDefault();
+        void leaveUntouchedDraft();
         setSwitcherOpen(true);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [leaveUntouchedDraft]);
 
   const showList = route.kind === 'home' || (!current && route.kind !== 'todos');
 
@@ -607,7 +692,7 @@ export default function App() {
         pinnedCollapsed={settings.pinnedCollapsed}
         drawerOpen={drawerOpen}
         onSelectFolder={(folder) => {
-          void discardEmptyDrafts();
+          void leaveUntouchedDraft();
           setSettings((s) => ({
             ...s,
             selectedFolder: folder,
@@ -687,16 +772,25 @@ export default function App() {
           if (window.innerWidth <= 860) setDrawerOpen((open) => !open);
           else setSettings((s) => ({ ...s, sidebarCollapsed: !s.sidebarCollapsed }));
         }}
-        onCapture={() => void createQuickCapture()}
-        onSearch={() => setSwitcherOpen(true)}
+        onCapture={openQuickCapture}
+        onSearch={() => {
+          void leaveUntouchedDraft();
+          setSwitcherOpen(true);
+        }}
         onTodos={() => {
-          void discardEmptyDrafts();
+          void leaveUntouchedDraft();
           setDrawerOpen(false);
           go({ kind: 'todos', mode: 'lista' });
         }}
         onTheme={() => setSettings((s) => ({ ...s, theme: s.theme === 'light' ? 'dark' : 'light' }))}
-        onSettings={() => setSettingsOpen(true)}
-        onSync={openCloudSettings}
+        onSettings={() => {
+          void leaveUntouchedDraft();
+          setSettingsOpen(true);
+        }}
+        onSync={() => {
+          void leaveUntouchedDraft();
+          openCloudSettings();
+        }}
       />
 
       <main className="main">
@@ -743,7 +837,7 @@ export default function App() {
             onAddDictionaryWord={addPersonalDictionaryWord}
             onGoToSection={(folder) => {
               const next = browseSectionFromBreadcrumb(current, folder, settings);
-              void discardEmptyDrafts();
+              void leaveUntouchedDraft();
               setSettings((s) => ({
                 ...s,
                 selectedFolder: next.selectedFolder,
@@ -753,7 +847,7 @@ export default function App() {
               if (next.revealSidebar && window.innerWidth <= 860) setDrawerOpen(true);
             }}
             onBack={() => {
-              void discardEmptyDrafts();
+              void leaveUntouchedDraft();
               go({ kind: 'home' });
             }}
             onMenu={() => setDrawerOpen(true)}
@@ -795,7 +889,14 @@ export default function App() {
         )}
       </main>
 
-      <button className={`fab ${route.kind === 'note' || route.kind === 'todos' ? 'fab-over-note' : ''}`} onClick={() => void createQuickCapture()} aria-label="Captura rápida">+</button>
+      <button className={`fab ${route.kind === 'note' || route.kind === 'todos' ? 'fab-over-note' : ''}`} onClick={openQuickCapture} aria-label="Captura rápida">+</button>
+
+      {captureOpen && (
+        <CaptureModal
+          onClose={closeQuickCapture}
+          onSave={(text) => void saveQuickCapture(text)}
+        />
+      )}
 
       {switcherOpen && (
         <SwitcherModal
@@ -811,20 +912,23 @@ export default function App() {
               return;
             }
             if (item.kind === 'section') {
+              void leaveUntouchedDraft();
               setSettings((s) => ({ ...s, selectedFolder: item.path }));
               go({ kind: 'home' });
               return;
             }
             if (item.kind === 'todos') {
+              void leaveUntouchedDraft();
               go({ kind: 'todos', mode: 'lista' });
               return;
             }
             if (item.kind === 'calendar') {
+              void leaveUntouchedDraft();
               go({ kind: 'todos', mode: 'calendario' });
               return;
             }
             if (item.kind === 'capture') {
-              void createQuickCapture();
+              openQuickCapture();
               return;
             }
             void (async () => {
@@ -833,6 +937,17 @@ export default function App() {
               await persistNow([...remaining, created]);
               openNote(created);
             })();
+          }}
+        />
+      )}
+
+      {captureToast && !undo && (
+        <CaptureToast
+          message={CAPTURE_SAVED_TOAST}
+          onOpen={() => {
+            const note = notesRef.current.find((item) => item.id === captureToast.id && !item.deleted);
+            setCaptureToast(null);
+            if (note) openNote(note);
           }}
         />
       )}
