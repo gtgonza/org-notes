@@ -1,0 +1,165 @@
+import type { GlobalFold } from '../types';
+import { displayText, parseHeadingLine, parseHeadings } from './markdown';
+import { indentWidth, parseListLine } from './lists';
+import { hiddenLineSet, isHeadingFolded, subtreeRange } from './fold';
+
+export interface FoldTarget {
+  kind: 'heading' | 'listItem';
+  line: number;
+  foldable: boolean;
+  folded: boolean;
+  level?: number;
+}
+
+export function normalizePlain(text: string): string {
+  return displayText(text.replace(/<\/?[^>]+>/g, ''));
+}
+
+export function createLineCursor(markdown: string) {
+  const lines = markdown.split('\n');
+  const used = new Set<number>();
+  let index = 0;
+
+  const take = (predicate: (line: string) => boolean): number => {
+    for (let i = index; i < lines.length; i += 1) {
+      if (used.has(i)) continue;
+      if (predicate(lines[i] ?? '')) {
+        used.add(i);
+        index = i + 1;
+        return i;
+      }
+    }
+    for (let i = 0; i < lines.length; i += 1) {
+      if (used.has(i)) continue;
+      if (predicate(lines[i] ?? '')) {
+        used.add(i);
+        return i;
+      }
+    }
+    return -1;
+  };
+
+  return {
+    heading(text: string): number {
+      const needle = normalizePlain(text);
+      return take((line) => {
+        const parsed = headingFromMarkdownLine(line);
+        return Boolean(parsed && normalizePlain(parsed.text) === needle);
+      });
+    },
+    listItem(text: string): number {
+      const needle = normalizePlain(text);
+      return take((line) => {
+        const parsed = parseListLine(line);
+        return Boolean(parsed && normalizePlain(parsed.content) === needle);
+      });
+    },
+    block(text: string): number {
+      const needle = normalizePlain(text);
+      if (!needle) return -1;
+      return take((line) => {
+        const plain = normalizePlain(line.replace(/^#{1,6}\s+/, '').replace(/^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, ''));
+        return plain === needle || plain.includes(needle) || normalizePlain(line).includes(needle);
+      });
+    },
+  };
+}
+
+export function headingHasContent(markdown: string, line: number): boolean {
+  const headings = parseHeadings(markdown);
+  const index = headings.findIndex((heading) => heading.line === line);
+  if (index < 0) return false;
+  const lines = markdown.split('\n');
+  const { end } = subtreeRange(headings, index, lines.length);
+  for (let i = line + 1; i < end; i += 1) {
+    if ((lines[i] ?? '').trim()) return true;
+  }
+  return false;
+}
+
+export function listItemHasContent(markdown: string, line: number): boolean {
+  return listItemChildLines(markdown, line).length > 0;
+}
+
+export function listItemChildLines(markdown: string, line: number): number[] {
+  const lines = markdown.split('\n');
+  const parsed = parseListLine(lines[line] ?? '');
+  if (!parsed) return [];
+  const base = indentWidth(parsed.indent);
+  const children: number[] = [];
+  for (let i = line + 1; i < lines.length; i += 1) {
+    const current = lines[i] ?? '';
+    if (!current.trim()) {
+      const next = nextNonEmpty(lines, i + 1);
+      if (next < 0) break;
+      if (!lineBelongsToItem(lines[next] ?? '', base)) break;
+      continue;
+    }
+    if (!lineBelongsToItem(current, base)) break;
+    children.push(i);
+  }
+  return children;
+}
+
+export function liveHiddenLines(markdown: string, folded: Iterable<number>, globalFold: GlobalFold): Set<number> {
+  const hidden = hiddenLineSet(markdown, folded, globalFold);
+  if (globalFold !== 'all') return hidden;
+  for (const line of folded) {
+    if (!listItemHasContent(markdown, line)) continue;
+    for (const child of listItemChildLines(markdown, line)) hidden.add(child);
+  }
+  return hidden;
+}
+
+export function foldTargets(markdown: string, foldedLines: Iterable<number>, globalFold: GlobalFold): FoldTarget[] {
+  const folded = new Set(foldedLines);
+  const targets: FoldTarget[] = [];
+  parseHeadings(markdown).forEach((heading) => {
+    const foldable = headingHasContent(markdown, heading.line);
+    targets.push({
+      kind: 'heading',
+      line: heading.line,
+      level: heading.level,
+      foldable,
+      folded: foldable && isHeadingFolded(heading, folded, globalFold),
+    });
+  });
+  markdown.split('\n').forEach((line, index) => {
+    if (!parseListLine(line)) return;
+    const foldable = listItemHasContent(markdown, index);
+    targets.push({
+      kind: 'listItem',
+      line: index,
+      foldable,
+      folded: foldable && globalFold === 'all' && folded.has(index),
+    });
+  });
+  return targets;
+}
+
+function headingFromMarkdownLine(line: string) {
+  if (line.startsWith('\t')) return null;
+  const indent = line.match(/^ */)?.[0].length ?? 0;
+  if (indent > 3) return parseHeadingLine(line);
+  return parseHeadingLine(line.slice(indent)) ?? parseHeadingLine(line);
+}
+
+function nextNonEmpty(lines: string[], from: number): number {
+  for (let i = from; i < lines.length; i += 1) {
+    if ((lines[i] ?? '').trim()) return i;
+  }
+  return -1;
+}
+
+function lineBelongsToItem(line: string, baseIndent: number): boolean {
+  if (headingFromMarkdownLine(line) && leadingIndent(line) <= 3 && indentWidth(line.match(/^[ \t]*/)?.[0] ?? '') <= baseIndent) {
+    return false;
+  }
+  const parsed = parseListLine(line);
+  if (parsed) return indentWidth(parsed.indent) > baseIndent;
+  return leadingIndent(line) > baseIndent;
+}
+
+function leadingIndent(line: string): number {
+  return indentWidth(line.match(/^[ \t]*/)?.[0] ?? '');
+}

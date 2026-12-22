@@ -47,7 +47,7 @@ import {
 import { noteHasTag } from './lib/tags';
 import { searchNotes } from './lib/search';
 import { computeBacklinks } from './lib/backlinks';
-import { globalFoldLabel, nextGlobalFold, toggleFoldedLine } from './lib/fold';
+import { foldStatusLabel, nextGlobalFold, toggleFoldedLine } from './lib/fold';
 import { collectTodos, openTodos, setDueDateOnLine, toggleTodoOnLine } from './lib/todos';
 import { clampEditorFontSize } from './lib/fontSize';
 import { resolveNote } from './lib/wikilinks';
@@ -1019,7 +1019,7 @@ function NoteView(props: {
         </div>
         <div className="toolbar">
           <button className="text-btn" onClick={props.onCycleFold} title="Cambiar plegado">
-            {globalFoldLabel(props.globalFold)}
+            {foldStatusLabel(props.globalFold, props.folded.length)}
           </button>
           <div className="header-menu" ref={menuRef}>
             <button
