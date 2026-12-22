@@ -1018,7 +1018,7 @@ function NoteView(props: {
           </label>
         </div>
         <div className="toolbar">
-          <button className="text-btn" onClick={props.onCycleFold} title="Cambiar plegado">
+          <button className="text-btn" onClick={props.onCycleFold} title={props.globalFold === 'all' && props.folded.length === 0 ? 'Contraer todo' : 'Cambiar plegado'}>
             {foldStatusLabel(props.globalFold, props.folded.length)}
           </button>
           <div className="header-menu" ref={menuRef}>

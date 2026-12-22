@@ -2296,6 +2296,22 @@ button.mobile-only,
   line-height: 1;
   z-index: 1;
   cursor: pointer;
+  opacity: 0.78;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+
+.live-editor h1:hover .live-fold,
+.live-editor h2:hover .live-fold,
+.live-editor h3:hover .live-fold,
+.live-editor h4:hover .live-fold,
+.live-editor h5:hover .live-fold,
+.live-editor h6:hover .live-fold,
+.live-editor li:hover > .live-fold,
+.live-editor .live-fold:hover,
+.live-editor .live-fold:focus-visible,
+.live-editor .is-fold-source .live-fold {
+  opacity: 1;
+  color: var(--ink);
 }
 
 .live-editor li > .live-fold {

@@ -9,6 +9,7 @@ import { dateQueryAt, filterDateShortcuts, todayIso } from '../lib/dates';
 import { restoreSelection, shouldApplyExternalBody } from '../lib/editorSync';
 import { headingAtLine } from '../lib/markdown';
 import { docToMarkdown, markdownToDoc, type MdNode } from '../lib/liveMarkdown';
+import { indentListRange, moveListRange, selectedListLineRange } from '../lib/listIndent';
 import { sectionColor, sectionLabel } from '../lib/folderUi';
 import { toggleTodoOnLine } from '../lib/todos';
 import { suggestNotes, wikilinkQueryAt } from '../lib/wikilinks';
@@ -154,6 +155,11 @@ export function LiveEditor(props: {
       },
       handlePaste: (_view, event) => {
         const text = event.clipboardData?.getData('text/plain') ?? '';
+        const current = editor;
+        if (current && !current.state.selection.empty && /^https?:\/\/\S+$/i.test(text.trim())) {
+          current.chain().focus().extendMarkRange('link').setLink({ href: text.trim() }).run();
+          return true;
+        }
         if (!text.includes('\n') && !/[#*`[\]]$/.test(text) && !text.includes('[[') && !text.includes('$')) return false;
         if (!/(^|\n)(#{1,6} |\s*[-*+] |\s*\d+\. |```|> |\$\$)/.test(text) && !text.includes('**') && !text.includes('[[') && !text.includes('$')) {
           return false;
@@ -277,6 +283,14 @@ export function LiveEditor(props: {
     if (!editor) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing) return;
+      if (event.key === 'Backspace' && editor.state.selection.empty) {
+        const { $from } = editor.state.selection;
+        if ($from.parent.type.name === 'heading' && !$from.parent.textContent && $from.parentOffset === 0) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+      }
       if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
         event.preventDefault();
         const markdown = docToMarkdown(editor.getJSON() as MdNode);
@@ -293,8 +307,16 @@ export function LiveEditor(props: {
       }
       if (event.key === 'Tab' && !event.shiftKey) {
         const markdown = docToMarkdown(editor.getJSON() as MdNode);
+        const range = selectionLineRange(editor, markdown);
+        const indented = range ? indentListRange(markdown, range.start, range.end, 1) : null;
+        if (indented) {
+          event.preventDefault();
+          event.stopPropagation();
+          applyMarkdown(editor, indented, selectionSnippet(editor));
+          return;
+        }
         const line = currentLine(editor);
-        if (headingAtLine(markdown, line) && editor.state.selection.empty) {
+        if (!selectionInList(editor) && headingAtLine(markdown, line) && editor.state.selection.empty) {
           event.preventDefault();
           props.onToggleFold(line);
           return;
@@ -305,6 +327,15 @@ export function LiveEditor(props: {
         return;
       }
       if (event.key === 'Tab' && event.shiftKey) {
+        const markdown = docToMarkdown(editor.getJSON() as MdNode);
+        const range = selectionLineRange(editor, markdown);
+        const lifted = range ? indentListRange(markdown, range.start, range.end, -1) : null;
+        if (lifted) {
+          event.preventDefault();
+          event.stopPropagation();
+          applyMarkdown(editor, lifted, selectionSnippet(editor));
+          return;
+        }
         if (editor.commands.liftListItem('listItem') || editor.commands.liftListItem('taskItem')) {
           event.preventDefault();
           return;
@@ -312,10 +343,36 @@ export function LiveEditor(props: {
         event.preventDefault();
         props.onCycleFold();
       }
+      const moveUp = event.key === 'ArrowUp' && (event.altKey || ((event.metaKey || event.ctrlKey) && event.shiftKey));
+      const moveDown = event.key === 'ArrowDown' && (event.altKey || ((event.metaKey || event.ctrlKey) && event.shiftKey));
+      if (moveUp || moveDown) {
+        const markdown = docToMarkdown(editor.getJSON() as MdNode);
+        const range = selectionLineRange(editor, markdown) ?? { start: currentLine(editor), end: currentLine(editor) };
+        const moved = moveListRange(markdown, range.start, range.end, moveUp ? -1 : 1);
+        if (moved) {
+          event.preventDefault();
+          event.stopPropagation();
+          applyMarkdown(editor, moved, selectionSnippet(editor));
+        }
+      }
+    };
+    const applyMarkdown = (
+      current: NonNullable<typeof editor>,
+      next: string,
+      selectedText: string,
+    ) => {
+      const snippet = selectedText.split('\n').map((line) => line.trim()).find(Boolean) ?? '';
+      applyingExternal.current = true;
+      current.commands.setContent(markdownToDoc(next), { emitUpdate: false });
+      restoreSnippetSelection(current, snippet);
+      applyingExternal.current = false;
+      lastEmitted.current = next;
+      props.onBody(next);
+      current.commands.focus();
     };
     const dom = editor.view.dom;
-    dom.addEventListener('keydown', onKey);
-    return () => dom.removeEventListener('keydown', onKey);
+    dom.addEventListener('keydown', onKey, true);
+    return () => dom.removeEventListener('keydown', onKey, true);
   }, [editor, wikiOpen, dateOpen, pickingDate, wikiIndex, dateIndex, suggestions, dateOptions, query, dateQuery, props]);
 
   return (
@@ -377,6 +434,93 @@ export function LiveEditor(props: {
       )}
     </div>
   );
+}
+
+function selectionInList(editor: { state: { selection: { $from: { depth: number; node: (depth: number) => { type: { name: string } } } } } }): boolean {
+  const { $from } = editor.state.selection;
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    const name = $from.node(depth).type.name;
+    if (name === 'listItem' || name === 'taskItem') return true;
+  }
+  return false;
+}
+
+function selectionSnippet(
+  editor: { state: { selection: { from: number; to: number; empty: boolean; $from: { start: () => number; end: () => number } }; doc: { textBetween: (from: number, to: number, block?: string, leaf?: string) => string } } },
+): string {
+  const { from, to, empty, $from } = editor.state.selection;
+  if (!empty) return editor.state.doc.textBetween(from, to, '\n', '\n');
+  return editor.state.doc.textBetween($from.start(), $from.end(), '\n', '\n');
+}
+
+function selectionLineRange(
+  editor: {
+    getJSON: () => unknown;
+    state: {
+      selection: { from: number; to: number; empty: boolean; $from: { depth: number; node: (depth: number) => { type: { name: string }; textContent: string; firstChild?: { textContent: string } | null } } };
+      doc: {
+        textBetween: (from: number, to: number, block?: string, leaf?: string) => string;
+        nodesBetween: (from: number, to: number, fn: (node: { type: { name: string }; textContent: string; firstChild?: { textContent: string } | null }) => boolean | void) => void;
+      };
+    };
+  },
+  markdown: string,
+): { start: number; end: number } | null {
+  const snippets = selectedListSnippets(editor);
+  if (snippets.length) {
+    const range = selectedListLineRange(markdown, snippets);
+    if (range) return range;
+  }
+  const { from, to } = editor.state.selection;
+  const selected = editor.state.doc.textBetween(from, to, '\n', '\n');
+  const lines = selected.split('\n').map((line) => line.trim()).filter(Boolean);
+  if (lines.length) {
+    const range = selectedListLineRange(markdown, lines);
+    if (range) return range;
+  }
+  const line = currentLine(editor);
+  return { start: line, end: line };
+}
+
+function selectedListSnippets(editor: {
+  state: {
+    selection: { from: number; to: number; empty: boolean; $from: { depth: number; node: (depth: number) => { type: { name: string }; textContent: string; firstChild?: { textContent: string } | null } } };
+    doc: { nodesBetween: (from: number, to: number, fn: (node: { type: { name: string }; textContent: string; firstChild?: { textContent: string } | null }) => boolean | void) => void };
+  };
+}): string[] {
+  const { from, to, empty, $from } = editor.state.selection;
+  if (empty) {
+    for (let depth = $from.depth; depth > 0; depth -= 1) {
+      const node = $from.node(depth);
+      if (node.type.name === 'listItem' || node.type.name === 'taskItem') {
+        return [node.firstChild?.textContent ?? node.textContent];
+      }
+    }
+    return [];
+  }
+  const snippets: string[] = [];
+  editor.state.doc.nodesBetween(from, to, (node) => {
+    if (node.type.name === 'listItem' || node.type.name === 'taskItem') {
+      snippets.push(node.firstChild?.textContent ?? node.textContent);
+      return false;
+    }
+    return undefined;
+  });
+  return snippets;
+}
+
+function restoreSnippetSelection(
+  editor: { state: { doc: { descendants: (fn: (node: { isText?: boolean; text?: string }, pos: number) => boolean | void) => void } }; commands: { setTextSelection: (pos: number) => boolean } },
+  snippet: string,
+) {
+  if (!snippet) return;
+  let found = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (found >= 0 || !node.isText || !node.text) return;
+    const index = node.text.indexOf(snippet.slice(0, 24));
+    if (index >= 0) found = pos + index;
+  });
+  if (found >= 0) editor.commands.setTextSelection(found);
 }
 
 function currentLine(editor: { getJSON: () => unknown; state: { selection: { from: number }; doc: { textBetween: (from: number, to: number, block?: string, leaf?: string) => string } } }): number {
