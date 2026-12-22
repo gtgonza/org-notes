@@ -59,3 +59,62 @@ export function folderDepth(path: string): number {
   const key = normalizeFolder(path);
   return key ? key.split('/').length : 0;
 }
+
+export interface SectionMenuItem {
+  value: string;
+  label: string;
+  pathLabel: string;
+  depth: number;
+}
+
+export function hierarchicalSectionItems(
+  paths: string[],
+  options: { includeAll?: boolean } = {},
+): SectionMenuItem[] {
+  const unique = new Set(paths.map((path) => normalizeFolder(path)).filter(Boolean));
+  for (const path of [...unique]) {
+    for (const ancestor of path.split('/').map((_, index, parts) => parts.slice(0, index + 1).join('/'))) {
+      unique.add(ancestor);
+    }
+  }
+  const children = new Map<string, string[]>();
+  for (const path of unique) {
+    const parent = parentFolder(path);
+    const list = children.get(parent) ?? [];
+    list.push(path);
+    children.set(parent, list);
+  }
+  for (const list of children.values()) {
+    list.sort((a, b) => folderName(a).localeCompare(folderName(b), 'es'));
+  }
+
+  const items: SectionMenuItem[] = [];
+  if (options.includeAll) {
+    items.push({
+      value: '*',
+      label: 'Todas las secciones',
+      pathLabel: 'Todas las secciones',
+      depth: 0,
+    });
+  }
+  items.push({
+    value: '',
+    label: 'Sin sección',
+    pathLabel: 'Sin sección',
+    depth: 0,
+  });
+
+  const walk = (parent: string, depth: number) => {
+    for (const path of children.get(parent) ?? []) {
+      items.push({
+        value: path,
+        label: folderName(path),
+        pathLabel: path.replaceAll('/', ' / '),
+        depth,
+      });
+      walk(path, depth + 1);
+    }
+  };
+  walk('', 1);
+  return items;
+}

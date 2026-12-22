@@ -91,7 +91,9 @@ import {
 } from './lib/folders';
 import { replaceFolderPrefix } from './lib/paths';
 import { folderName, liveFolderPaths, sectionColor, sectionLabel } from './lib/folderUi';
+import { browseSectionFromBreadcrumb } from './lib/sectionNav';
 import { Sidebar } from './components/Sidebar';
+import { SectionPicker } from './components/SectionPicker';
 import { PendientesView, type PendientesMode } from './components/Pendientes';
 import { UndoToast } from './components/Toast';
 import { LiveEditor } from './components/LiveEditor';
@@ -225,6 +227,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', settings.theme === 'dark');
+    document.documentElement.dataset.theme = settings.theme;
     document.documentElement.style.setProperty('--editor-font-size', `${clampEditorFontSize(settings.editorFontSize)}px`);
     saveAppSettings(settings);
   }, [settings]);
@@ -724,7 +727,17 @@ export default function App() {
             sectionColors={settings.sectionColors}
             dictionary={dictionary.words}
             onAddDictionaryWord={addPersonalDictionaryWord}
-            onFolder={(folder) => void moveNote(current, folder)}
+            onGoToSection={(folder) => {
+              const next = browseSectionFromBreadcrumb(current, folder, settings);
+              void discardEmptyDrafts();
+              setSettings((s) => ({
+                ...s,
+                selectedFolder: next.selectedFolder,
+                collapsedFolders: next.collapsedFolders,
+                sidebarCollapsed: next.sidebarCollapsed,
+              }));
+              if (next.revealSidebar && window.innerWidth <= 860) setDrawerOpen(true);
+            }}
             onBack={() => {
               void discardEmptyDrafts();
               go({ kind: 'home' });
@@ -943,7 +956,7 @@ function NoteView(props: {
   backlinks: { fromId: string; fromTitle: string; snippet: string }[];
   onTheme: (theme: Theme) => void;
   onEditorFontSize: (size: number) => void;
-  onFolder: (folder: string) => void;
+  onGoToSection: (folder: string) => void;
   onBack: () => void;
   onMenu: () => void;
   onBody: (body: string) => void;
@@ -997,25 +1010,15 @@ function NoteView(props: {
             </button>
             <h2 title={note.title}>{note.title || 'Sin título'}</h2>
           </div>
-          <label
-            className="section-chip note-section-chip"
-            title={note.folder ? note.folder.replaceAll('/', ' / ') : 'Sin sección'}
-            style={{ ['--section' as string]: sectionColor(note.folder, props.sectionColors) }}
-          >
-            <span className="section-dot" />
-            <span className="section-path">{note.folder ? note.folder.replaceAll('/', ' / ') : 'Sin sección'}</span>
-            <select
-              value={note.folder}
-              onChange={(e) => props.onFolder(e.target.value)}
-              aria-label="Sección de la nota"
-              title={note.folder ? note.folder.replaceAll('/', ' / ') : 'Sin sección'}
-            >
-              <option value="">Sin sección</option>
-              {props.folders.map((folder) => (
-                <option key={folder} value={folder}>{folder.replaceAll('/', ' / ')}</option>
-              ))}
-            </select>
-          </label>
+          <SectionPicker
+            variant="breadcrumb"
+            value={note.folder}
+            folders={props.folders}
+            sectionColors={props.sectionColors}
+            ariaLabel="Ir a sección"
+            title="Ir a sección"
+            onChange={props.onGoToSection}
+          />
         </div>
         <div className="toolbar">
           <button className="text-btn" onClick={props.onCycleFold} title={props.globalFold === 'all' && props.folded.length === 0 ? 'Contraer todo' : 'Cambiar plegado'}>

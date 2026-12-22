@@ -8,6 +8,7 @@ import {
   todayIso,
 } from '../lib/dates';
 import { liveFolderPaths, sectionColor, sectionLabel } from '../lib/folderUi';
+import { SectionPicker } from './SectionPicker';
 import { displayText } from '../lib/markdown';
 import { TODO_BUCKETS, filterTodos, groupTodos } from '../lib/todos';
 
@@ -74,16 +75,16 @@ export function PendientesView(props: {
             <button className={`pill ${props.mode === 'lista' ? 'active' : ''}`} onClick={() => props.onMode('lista')}>Lista</button>
             <button className={`pill ${props.mode === 'calendario' ? 'active' : ''}`} onClick={() => props.onMode('calendario')}>Calendario</button>
           </div>
-          <label className="quiet-filter">
-            <span className="sr-only">Filtrar por sección</span>
-            <select value={folder} onChange={(e) => setFolder(e.target.value)} aria-label="Filtrar por sección">
-              <option value="*">Todas las secciones</option>
-              <option value="">Sin sección</option>
-              {folderPaths.map((path) => (
-                <option key={path} value={path}>{path.replaceAll('/', ' / ')}</option>
-              ))}
-            </select>
-          </label>
+          <SectionPicker
+            variant="filter"
+            includeAll
+            value={folder}
+            folders={folderPaths}
+            sectionColors={props.sectionColors}
+            ariaLabel="Filtrar por sección"
+            title="Filtrar por sección"
+            onChange={setFolder}
+          />
           <button className={`pill ${showDone ? 'active' : ''}`} onClick={() => setShowDone((value) => !value)}>
             Mostrar completados
           </button>
