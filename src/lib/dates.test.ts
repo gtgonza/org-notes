@@ -252,8 +252,10 @@ describe('quick switcher items', () => {
     const notes = [note({ id: 'ols', title: 'Mínimos cuadrados', folder: 'Estudio', body: '# Mínimos cuadrados\nOLS\n' })];
     const folders = [folder('Estudio')];
     const idle = switcherItems(notes, folders, '');
+    expect(idle.some((item) => item.kind === 'capture' && item.title === 'Captura rápida')).toBe(true);
     expect(idle.some((item) => item.kind === 'todos')).toBe(true);
     expect(idle.some((item) => item.kind === 'calendar')).toBe(true);
+    expect(idle.some((item) => item.title === 'Inbox')).toBe(false);
     const hits = switcherItems(notes, folders, 'mínimos');
     expect(hits.some((item) => item.kind === 'note' && item.id === 'ols')).toBe(true);
     const created = switcherItems(notes, folders, 'Nueva idea');

@@ -17,6 +17,7 @@ import {
   outdentOnBackspace,
   selectionInListItem,
 } from '../lib/liveLists';
+import { looksLikeMarkdown, normalizePastedHTML, normalizePastedText } from '../lib/whitespace';
 import { sectionColor, sectionLabel } from '../lib/folderUi';
 import { toggleTodoOnLine } from '../lib/todos';
 import { suggestNotes, wikilinkQueryAt } from '../lib/wikilinks';
@@ -160,17 +161,24 @@ export function LiveEditor(props: {
         }
         return false;
       },
+      transformPastedText: (text, _plain, view) => {
+        const inCode = Boolean(view.state.selection.$from.parent.type.spec.code);
+        return normalizePastedText(text, { inCode });
+      },
+      transformPastedHTML: (html, view) => {
+        const inCode = Boolean(view.state.selection.$from.parent.type.spec.code);
+        return inCode ? html : normalizePastedHTML(html);
+      },
       handlePaste: (_view, event) => {
-        const text = event.clipboardData?.getData('text/plain') ?? '';
+        const raw = event.clipboardData?.getData('text/plain') ?? '';
         const current = editor;
+        const inCode = Boolean(current?.state.selection.$from.parent.type.spec.code);
+        const text = normalizePastedText(raw, { inCode });
         if (current && !current.state.selection.empty && /^https?:\/\/\S+$/i.test(text.trim())) {
           current.chain().focus().extendMarkRange('link').setLink({ href: text.trim() }).run();
           return true;
         }
-        if (!text.includes('\n') && !/[#*`[\]]$/.test(text) && !text.includes('[[') && !text.includes('$')) return false;
-        if (!/(^|\n)(#{1,6} |\s*[-*+] |\s*\d+\. |```|> |\$\$)/.test(text) && !text.includes('**') && !text.includes('[[') && !text.includes('$')) {
-          return false;
-        }
+        if (inCode || !looksLikeMarkdown(text)) return false;
         const parsed = markdownToDoc(text);
         editor?.commands.insertContent(parsed.content ?? []);
         return true;

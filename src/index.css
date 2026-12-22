@@ -2,6 +2,7 @@
 @import "katex/dist/katex.min.css";
 
 :root {
+  color-scheme: light;
   --paper: #f6f1e8;
   --paper-2: #ebe3d4;
   --sidebar: #efe8db;
@@ -37,9 +38,14 @@
   --editor-leading: 1.9;
   --editor-row: calc(var(--editor-size) * var(--editor-leading));
   --radius: 10px;
+  --scroll-thumb: color-mix(in srgb, #2a2622 24%, transparent);
+  --scroll-thumb-hover: color-mix(in srgb, #2a2622 42%, transparent);
+  --scroll-track: transparent;
 }
 
-html.dark {
+html.dark,
+:root[data-theme="dark"] {
+  color-scheme: dark;
   --paper: #1c1b19;
   --paper-2: #2a2824;
   --sidebar: #161513;
@@ -57,9 +63,49 @@ html.dark {
   --active: color-mix(in srgb, var(--accent-soft) 82%, var(--sidebar));
   --shadow: 0 14px 40px rgba(0, 0, 0, 0.34);
   --menu-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+  --scroll-thumb: color-mix(in srgb, #ece6db 22%, transparent);
+  --scroll-thumb-hover: color-mix(in srgb, #ece6db 40%, transparent);
+  --scroll-track: transparent;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
 
 html, body, #root {
   min-height: 100%;
@@ -84,6 +130,7 @@ body {
 button, input, textarea, select {
   font: inherit;
   color: inherit;
+  color-scheme: inherit;
 }
 
 button {
@@ -114,7 +161,28 @@ button {
   background: var(--sidebar);
   height: 100dvh;
   overflow: auto;
+  scrollbar-gutter: stable;
+  scrollbar-color: transparent transparent;
   font-size: 15.5px;
+}
+
+.sidebar::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+.sidebar:hover,
+.sidebar:focus-within {
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+
+.sidebar:hover::-webkit-scrollbar-thumb,
+.sidebar:focus-within::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+}
+
+.sidebar:hover::-webkit-scrollbar-thumb:hover,
+.sidebar:focus-within::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
 }
 
 .app.sidebar-collapsed {
@@ -472,6 +540,7 @@ button {
   min-width: 12.4rem;
   max-height: min(20rem, calc(100dvh - 1rem));
   overflow: auto;
+  scrollbar-gutter: stable;
   background: var(--card);
   border: 1px solid var(--hairline);
   border-radius: 12px;
@@ -626,29 +695,23 @@ button {
   color: var(--muted);
 }
 
-.section-chip select {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 0 0.9rem 0 0;
-  max-width: 14rem;
-  font-size: 14px;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237c7369' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
-  background-repeat: no-repeat;
-  background-position: right center;
-}
-
-html.dark .section-chip select {
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a59c90' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
-}
-
 .section-chip.note-section-chip {
   display: inline-flex;
   width: max-content;
   max-width: 100%;
   min-width: 0;
   position: relative;
+}
+
+.section-nav-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
 }
 
 .section-chip.note-section-chip .section-path {
@@ -663,17 +726,73 @@ html.dark .section-chip select {
   background-position: right center;
 }
 
-html.dark .section-chip.note-section-chip .section-path {
+html.dark .section-chip.note-section-chip .section-path,
+:root[data-theme="dark"] .section-chip.note-section-chip .section-path {
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a59c90' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
 }
 
-.section-chip.note-section-chip select {
+.section-menu {
   position: absolute;
-  inset: 0;
-  opacity: 0;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 24;
+  min-width: 16.5rem;
+  max-width: min(24rem, calc(100vw - 1.5rem));
+  max-height: min(20rem, calc(100dvh - 6.5rem));
+  overflow: auto;
+  scrollbar-gutter: stable;
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  box-shadow: var(--menu-shadow);
+  padding: 0.28rem;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+}
+
+.section-filter .section-menu {
+  left: auto;
+  right: 0;
+}
+
+.section-menu:focus {
+  outline: none;
+}
+
+.section-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   width: 100%;
-  max-width: none;
-  cursor: pointer;
+  text-align: left;
+  padding: 0.46rem 0.62rem;
+  border-radius: 8px;
+  font-size: 14.5px;
+  color: var(--ink);
+}
+
+.section-menu-item:hover,
+.section-menu-item.active {
+  background: var(--hover);
+}
+
+.section-menu-item.selected {
+  background: var(--active);
+}
+
+.section-menu-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.section-menu-check {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 0.92rem;
+  flex: none;
 }
 
 .drawer-backdrop { display: none; }
@@ -829,6 +948,7 @@ html.dark .pill.active {
   flex-direction: column;
   height: 100dvh;
   overflow: auto;
+  scrollbar-gutter: stable;
   background: var(--paper);
 }
 
@@ -1352,6 +1472,7 @@ html.dark .overlay { background: rgba(0, 0, 0, 0.46); }
   width: min(36rem, 100%);
   max-height: min(86dvh, 46rem);
   overflow: auto;
+  scrollbar-gutter: stable;
   background: var(--card);
   border: 1px solid var(--hairline);
   border-radius: 16px;
@@ -1562,10 +1683,6 @@ button.mobile-only,
 }
 
 .empty-main p { margin: 0.35rem 0; }
-
-.capture-hint {
-  margin: 0.45rem 0 0;
-}
 
 @media (max-width: 860px) {
   .app, .app.sidebar-collapsed { grid-template-columns: 1fr; height: auto; overflow: visible; }
@@ -1877,13 +1994,42 @@ button.mobile-only,
   justify-content: flex-end;
 }
 
-.quiet-filter select {
+.quiet-filter {
+  position: relative;
+}
+
+.quiet-filter-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   border: 1px solid var(--hairline);
   background: var(--card);
   border-radius: 999px;
   padding: 0.28rem 0.7rem;
   color: var(--muted);
   max-width: 13rem;
+}
+
+.quiet-filter-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quiet-filter-trigger::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  flex: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237c7369' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
+  background-repeat: no-repeat;
+  background-position: center;
+}
+
+html.dark .quiet-filter-trigger::after,
+:root[data-theme="dark"] .quiet-filter-trigger::after {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a59c90' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
 }
 
 .todo-groups {
@@ -2194,6 +2340,24 @@ button.mobile-only,
   caret-color: var(--ink);
 }
 
+.live-editor.ProseMirror,
+.live-editor.ProseMirror p,
+.live-editor.ProseMirror li,
+.live-editor.ProseMirror h1,
+.live-editor.ProseMirror h2,
+.live-editor.ProseMirror h3,
+.live-editor.ProseMirror h4,
+.live-editor.ProseMirror h5,
+.live-editor.ProseMirror h6,
+.live-editor.ProseMirror blockquote {
+  white-space: pre-wrap;
+}
+
+.live-editor.ProseMirror pre,
+.live-editor.ProseMirror pre code {
+  white-space: pre-wrap;
+}
+
 .live-editor p,
 .live-editor li {
   text-align: justify;
@@ -2252,6 +2416,10 @@ button.mobile-only,
 
 .live-editor li {
   position: relative;
+}
+
+.live-editor li > p {
+  margin: 0.16rem 0;
 }
 
 .live-editor ul[data-type="taskList"] {
@@ -2566,6 +2734,14 @@ button.mobile-only,
 }
 
 @media (max-width: 860px) {
+  .live-editor p,
+  .live-editor li,
+  .preview p,
+  .preview li {
+    text-align: left;
+    hyphens: manual;
+  }
+
   .tutorial-overlay {
     padding: 6vh 0.75rem 1rem;
   }

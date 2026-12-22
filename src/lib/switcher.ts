@@ -10,6 +10,7 @@ export type SwitcherItem =
   | { kind: 'section'; path: string; title: string }
   | { kind: 'todos'; title: string }
   | { kind: 'calendar'; title: string }
+  | { kind: 'capture'; title: string }
   | { kind: 'create'; title: string; query: string };
 
 export function switcherItems(
@@ -23,6 +24,7 @@ export function switcherItems(
   const lower = q.toLocaleLowerCase('es-CL');
 
   const commands: SwitcherItem[] = [
+    { kind: 'capture', title: 'Captura rápida' },
     { kind: 'todos', title: 'Pendientes' },
     { kind: 'calendar', title: 'Calendario' },
   ];

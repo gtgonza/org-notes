@@ -11,7 +11,7 @@ npm install
 npm run dev
 ```
 
-Las notas se guardan en este navegador. No hace falta configurar nada para empezar: hay una guía rápida, un Inbox y una nota de ejemplo con ecuaciones.
+Las notas se guardan en este navegador. No hace falta configurar nada para empezar: hay una guía rápida y una nota de ejemplo con ecuaciones. **Captura rápida** crea una nota nueva en Sin sección.
 
 ## Publicar en GitHub Pages
 
