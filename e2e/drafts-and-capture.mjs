@@ -1,36 +1,5 @@
 import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
-import { setTimeout as delay } from 'node:timers/promises';
-
 const BASE = process.env.ORG_NOTES_URL ?? 'http://127.0.0.1:5173/org-notes/';
-
-async function waitForServer(url, attempts = 40) {
-  for (let i = 0; i < attempts; i += 1) {
-    try {
-      const response = await fetch(url);
-      if (response.ok) return;
-    } catch {
-      // Vite may still be starting.
-    }
-    await delay(250);
-  }
-  throw new Error(`Server not reachable at ${url}`);
-}
-
-async function ensureServer() {
-  try {
-    const response = await fetch(BASE);
-    if (response.ok) return null;
-  } catch {
-    // Start a local server for the draft and capture tests.
-  }
-  const child = spawn('npm', ['run', 'dev', '--', '--host', '127.0.0.1', '--port', '5173'], {
-    stdio: 'ignore',
-    detached: false,
-  });
-  await waitForServer(BASE);
-  return child;
-}
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -64,10 +33,9 @@ async function readState(page) {
   });
 }
 
-const server = await ensureServer();
 const browser = await chromium.launch({
   headless: true,
-  executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
+  executablePath: process.env.CHROME_PATH,
   args: ['--no-sandbox', '--disable-gpu'],
 });
 
@@ -117,5 +85,4 @@ try {
   console.log('headless Chrome draft discard and quick capture tests passed');
 } finally {
   await browser.close();
-  if (server) server.kill();
 }

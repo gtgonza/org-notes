@@ -185,6 +185,13 @@ export class FirebaseSyncEngine {
     if (this.started) await this.boot();
   }
 
+  // The editor already knows which note changed. Avoid rebuilding and scanning
+  // the entire workspace snapshot on every keystroke.
+  notifyNoteEdit(id: string): void {
+    this.dirtyNoteIds.add(id);
+    this.scheduleWrite(FIRESTORE_WRITE_DEBOUNCE_MS);
+  }
+
   notifyLocalChange(): void {
     this.markUnsentLocalEdits();
     this.scheduleWrite(FIRESTORE_WRITE_DEBOUNCE_MS);
@@ -518,12 +525,15 @@ export class FirebaseSyncEngine {
   }
 
   private scheduleWrite(delayMs: number): void {
-    if (!this.user || this.applyingRemote) return;
-    this.setState({
-      pending: true,
-      status: this.online() ? 'syncing' : 'offline',
-      message: this.online() ? 'Guardando…' : 'Sin conexión',
-    });
+    // A user can keep typing while the previous remote update is being saved.
+    // flushWrites checks applyingRemote again before committing the batch.
+    if (!this.user) return;
+    const online = this.online();
+    const status = online ? 'syncing' : 'offline';
+    const message = online ? 'Guardando…' : 'Sin conexión';
+    if (!this.state.pending || this.state.status !== status || this.state.message !== message) {
+      this.setState({ pending: true, status, message });
+    }
     if (this.paused) return;
     this.clearWriteTimer();
     this.writeTimer = setTimeout(() => {

@@ -1,3 +1,5 @@
+import type { Node as ProseNode } from '@tiptap/pm/model';
+import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { docToMarkdown, markdownToDoc } from './liveMarkdown';
 
 export function normalizeEditorMarkdown(body: string): string {
@@ -30,4 +32,21 @@ export function restoreSelection(
   const from = Math.max(1, Math.min(previous.from, max));
   const to = Math.max(from, Math.min(previous.to, max));
   return { from, to };
+}
+
+/** Apply remote edits and spellcheck corrections atomically. Mapping through
+ * the smallest changed range keeps both ends of a backwards selection intact. */
+export function externalBodyTransaction(state: EditorState, next: ProseNode): Transaction | null {
+  const start = state.doc.content.findDiffStart(next.content);
+  const end = state.doc.content.findDiffEnd(next.content);
+  if (start == null || !end) return null;
+  // Repeated characters can make the matching prefix and suffix overlap.
+  const overlap = Math.max(0, start - Math.min(end.a, end.b));
+  let tr = state.tr.replace(start, end.a + overlap, next.slice(start, end.b + overlap));
+  if (!tr.doc.eq(next)) {
+    tr = state.tr.replaceWith(0, state.doc.content.size, next.content);
+    const clamp = (pos: number) => tr.doc.resolve(Math.min(pos, tr.doc.content.size));
+    tr.setSelection(TextSelection.between(clamp(state.selection.anchor), clamp(state.selection.head)));
+  }
+  return tr.setMeta('preventUpdate', true).setMeta('addToHistory', false);
 }

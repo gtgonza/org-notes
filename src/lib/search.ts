@@ -10,6 +10,20 @@ export function foldSearch(value: string): string {
     .toLowerCase();
 }
 
+// Notes are replaced, never mutated, on edit/move. Only index unchanged
+// versions once, and release their search data as soon as they are discarded.
+function indexNote(note: Note) {
+  return {
+    title: foldSearch(note.title),
+    body: foldSearch(note.body),
+    folder: foldSearch(normalizeFolder(note.folder)),
+    path: foldSearch(notePath(note)),
+    tags: undefined as string[] | undefined,
+    headings: undefined as string[] | undefined,
+  };
+}
+const searchIndex = new WeakMap<Note, ReturnType<typeof indexNote>>();
+
 export function searchNotes(notes: Note[], query: string): SearchHit[] {
   const live = notes.filter((n) => !n.deleted);
   const q = foldSearch(query.trim().replace(/^#/, ''));
@@ -22,12 +36,17 @@ export function searchNotes(notes: Note[], query: string): SearchHit[] {
 
   const hits: SearchHit[] = [];
   for (const note of live) {
-    const title = foldSearch(note.title);
-    const tags = uniqueTags(`${note.title}\n${note.body}`).map(foldSearch);
-    const headings = parseHeadings(note.body).map((h) => foldSearch(h.text));
-    const body = foldSearch(note.body);
-    const folder = foldSearch(normalizeFolder(note.folder));
-    const path = foldSearch(notePath(note));
+    let entry = searchIndex.get(note);
+    if (!entry) {
+      entry = indexNote(note);
+      searchIndex.set(note, entry);
+    }
+    const { title, body, folder, path } = entry;
+    // Every heading and tag is a substring of the title or body.
+    const inText = title.includes(q) || body.includes(q);
+    if (!inText && !path.includes(q) && !folder.includes(q)) continue;
+    const tags = inText ? entry.tags ??= uniqueTags(note.title + '\n' + note.body).map(foldSearch) : [];
+    const headings = inText ? entry.headings ??= parseHeadings(note.body).map(h => foldSearch(h.text)) : [];
     let score = 0;
     let reason = '';
 

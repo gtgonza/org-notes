@@ -440,7 +440,9 @@ describe('FirebaseSyncEngine realtime sync', () => {
         dirty: true,
       }),
     ];
-    engine.notifyLocalChange();
+    const snapshots = vi.spyOn(host, 'getSnapshot');
+    engine.notifyNoteEdit('inbox');
+    expect(snapshots).not.toHaveBeenCalled();
     await vi.waitFor(() => {
       expect(fake.notes.get('inbox')?.data.body).toContain('escritorio');
     }, { timeout: 2000 });
@@ -517,7 +519,7 @@ describe('FirebaseSyncEngine realtime sync', () => {
         dirty: true,
       }),
     ];
-    engine.notifyLocalChange();
+    engine.notifyNoteEdit('inbox');
 
     fake.notes.set('inbox', {
       id: 'inbox',

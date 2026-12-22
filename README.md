@@ -64,3 +64,16 @@ También puedes exportar una nota en `.md` o todas en un `.zip`. El `.zip` conse
 - El menú `...` incluye Ortografía, Exportar y el tamaño de texto
 
 En el escritorio, la barra lateral se puede contraer a una columna estrecha de iconos. Las notas se agrupan en secciones, al estilo de un cuaderno: eliges una sección y ves sus páginas.
+## Pruebas del editor
+
+Con las dependencias instaladas mediante `npm ci`, ejecuta `npm test` y luego `npm run test:e2e`.
+La segunda orden compila la aplicación y levanta temporalmente una copia local. Usa Chromium de Playwright
+(`npx playwright install chromium`) o define `CHROME_PATH` con la ruta al ejecutable de Chrome.
+
+Las pruebas crean notas ficticias en perfiles temporales del navegador. Cubren listas anidadas,
+selección, ecuaciones, plegado, sugerencias, deshacer y rehacer, pegado, exportación y recarga.
+También simulan una sesión con 40 párrafos y una biblioteca de 10.000 notas.
+El ensayo de escritura compara el tiempo total de ingresar 80 caracteres en notas de 20 y 1.000
+párrafos. Las muestras individuales miden desde el evento de teclado hasta la tarea programada tras
+la entrada. Incluyen esperas del navegador y no miden el instante en que la pantalla termina de dibujar.
+Para comparar versiones, usa el mismo equipo y navegador, alterna las compilaciones y toma la mediana.

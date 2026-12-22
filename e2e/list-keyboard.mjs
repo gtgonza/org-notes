@@ -1,8 +1,5 @@
+import { seedAndOpen } from './fixture.mjs';
 import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
-import { setTimeout as delay } from 'node:timers/promises';
-
-const BASE = process.env.ORG_NOTES_URL ?? 'http://127.0.0.1:5173/org-notes/';
 const USER_NOTE = `# Política financiera
 
 La inversión estimada va de US$ 1.800 a US$ 2.500 millones.
@@ -15,72 +12,6 @@ La inversión estimada va de US$ 1.800 a US$ 2.500 millones.
   5. La política considera una caja mínima del orden de US$ 400 MM.
 - Endeudamiento y estructura financiera objetivo:
 `;
-
-async function waitForServer(url, attempts = 40) {
-  for (let i = 0; i < attempts; i += 1) {
-    try {
-      const response = await fetch(url);
-      if (response.ok) return;
-    } catch {
-      // Vite may still be starting.
-    }
-    await delay(250);
-  }
-  throw new Error(`Server not reachable at ${url}`);
-}
-
-async function ensureServer() {
-  try {
-    const response = await fetch(BASE);
-    if (response.ok) return null;
-  } catch {
-    // Start a local server for the keyboard test.
-  }
-  const child = spawn('npm', ['run', 'dev', '--', '--host', '127.0.0.1', '--port', '5173'], {
-    stdio: 'ignore',
-    detached: false,
-  });
-  await waitForServer(BASE);
-  return child;
-}
-
-async function seedAndOpen(page, body) {
-  await page.goto(BASE, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(400);
-  await page.evaluate(async (noteBody) => {
-    const db = await new Promise((resolve, reject) => {
-      const req = indexedDB.open('org-notes');
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-    const note = {
-      id: 'bug-note',
-      slug: 'bug-note',
-      title: 'Bug note',
-      body: noteBody,
-      folder: '',
-      created: new Date().toISOString(),
-      updated: new Date().toISOString(),
-      deleted: false,
-      dirty: false,
-      githubSha: null,
-      lastSyncedBody: noteBody,
-      lastSyncedTitle: 'Bug note',
-      lastSyncedUpdated: new Date().toISOString(),
-      lastSyncedPath: 'bug-note.md',
-    };
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction('notes', 'readwrite');
-      tx.objectStore('notes').put(note);
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
-  }, body);
-  await page.goto(`${BASE}#/n/bug-note`, { waitUntil: 'domcontentloaded' });
-  await page.reload({ waitUntil: 'networkidle' });
-  await page.waitForSelector('.live-editor');
-  await page.waitForTimeout(300);
-}
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -116,10 +47,9 @@ async function snapshot(page) {
   });
 }
 
-const server = await ensureServer();
 const browser = await chromium.launch({
   headless: true,
-  executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
+  executablePath: process.env.CHROME_PATH,
   args: ['--no-sandbox', '--disable-gpu'],
 });
 
@@ -247,5 +177,4 @@ try {
   console.log('headless Chrome list keyboard test passed');
 } finally {
   await browser.close();
-  if (server) server.kill();
 }

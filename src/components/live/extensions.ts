@@ -9,8 +9,9 @@ import type { Node as ProseNode } from '@tiptap/pm/model';
 import type { GlobalFold } from '../../types';
 import { isHeadingFolded } from '../../lib/fold';
 import { canCloseInlineMath, canOpenInlineMath } from '../../lib/inlineMath';
-import { docToMarkdown, headingTodoFromText, type MdNode } from '../../lib/liveMarkdown';
-import { createLineCursor, foldableHeadingLines, liveHiddenLines } from '../../lib/liveFold';
+import { headingTodoFromText } from '../../lib/liveMarkdown';
+import { foldableHeadingLines, liveHiddenLines } from '../../lib/liveFold';
+import { blockLines, editorSnapshot, isInlineEdit } from '../../lib/editorSnapshot';
 import { renderMath } from '../../lib/math';
 
 export interface LiveEditorHandlers {
@@ -24,7 +25,7 @@ export interface FoldPluginState {
   globalFold: GlobalFold;
 }
 
-export const foldPluginKey = new PluginKey<FoldPluginState>('orgNotesFold');
+export const foldPluginKey = new PluginKey<FoldPluginState & { decorations: DecorationSet }>('orgNotesFold');
 
 export const OrgHeading = Heading.extend({
   addAttributes() {
@@ -337,31 +338,13 @@ function isListItemNode(name: string): boolean {
 }
 
 function buildFoldDecorations(doc: ProseNode, state: FoldPluginState): DecorationSet {
-  const markdown = docToMarkdown(doc.toJSON() as MdNode);
+  const snapshot = editorSnapshot(doc);
+  const { markdown } = snapshot;
   const hidden = liveHiddenLines(markdown, state.folded, state.globalFold);
-  const cursor = createLineCursor(markdown);
   const foldableLines = foldableHeadingLines(markdown);
-  const lineByPos = new Map<number, number>();
+  const lineByPos = blockLines(doc, snapshot);
   const decorations: Decoration[] = [];
   const foldedLines = new Set(state.folded);
-
-  doc.descendants((node, pos) => {
-    if (node.type.name === 'heading') {
-      lineByPos.set(pos, cursor.heading(node.textContent));
-      return;
-    }
-    if (isListItemNode(node.type.name)) {
-      const text = node.firstChild?.textContent ?? node.textContent;
-      lineByPos.set(pos, cursor.listItem(text));
-      return;
-    }
-    if (!node.isBlock) return false;
-    const parent = doc.resolve(pos).parent;
-    if (isListItemNode(parent.type.name)) return;
-    if (node.isBlock && node.type.name !== 'doc' && !isListNode(node.type.name) && node.textContent) {
-      lineByPos.set(pos, cursor.block(node.textContent));
-    }
-  });
 
   let hideDeeperThan: number | null = null;
   doc.forEach((node, offset) => {
@@ -503,26 +486,26 @@ export function FoldExtension(getState: () => FoldPluginState, handlers: LiveEdi
   return Extension.create({
     name: 'orgFold',
     addProseMirrorPlugins() {
-      let cachedDoc: ProseNode | undefined;
-      let cachedState: FoldPluginState | undefined;
-      let cached: DecorationSet | undefined;
       return [
-        new Plugin<FoldPluginState>({
+        new Plugin({
           key: foldPluginKey,
           state: {
-            init: () => getState(),
-            apply: (tr, value) => (tr.getMeta(foldPluginKey) as FoldPluginState | undefined) ?? value,
+            init: (_, state) => {
+              const prefs = getState();
+              return { ...prefs, decorations: buildFoldDecorations(state.doc, prefs) };
+            },
+            apply: (tr, value) => {
+              const prefs = tr.getMeta(foldPluginKey) as FoldPluginState | undefined;
+              if (!prefs && !tr.docChanged) return value;
+              if (!prefs && isInlineEdit(tr)) {
+                return { ...value, decorations: value.decorations.map(tr.mapping, tr.doc) };
+              }
+              const next = prefs ?? value;
+              return { ...next, decorations: buildFoldDecorations(tr.doc, next) };
+            },
           },
           props: {
-            decorations: (editorState) => {
-              const pluginState = foldPluginKey.getState(editorState) ?? getState();
-              if (!cached || cachedDoc !== editorState.doc || cachedState !== pluginState) {
-                cached = buildFoldDecorations(editorState.doc, pluginState);
-                cachedDoc = editorState.doc;
-                cachedState = pluginState;
-              }
-              return cached;
-            },
+            decorations: state => foldPluginKey.getState(state)?.decorations,
             handleDOMEvents: {
               click: (_view: EditorView, event: MouseEvent) => {
                 const target = (event.target as HTMLElement | null)?.closest('[data-action="toggle-fold"]') as HTMLElement | null;
@@ -537,6 +520,8 @@ export function FoldExtension(getState: () => FoldPluginState, handlers: LiveEdi
         new Plugin({
           appendTransaction: (transactions, _old, state) => {
             if (!transactions.some((tr) => tr.docChanged)) return null;
+            if (transactions.length === 1 && isInlineEdit(transactions[0]) &&
+                state.selection.$from.parent.type.name !== 'heading') return null;
             let tr = state.tr;
             let changed = false;
             state.doc.descendants((node, pos) => {

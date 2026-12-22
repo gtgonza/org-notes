@@ -1,3 +1,5 @@
+import { checkpointEdits, restoreCheckpoint } from './lib/editRecovery';
+import { useNoteProjection } from './useNoteProjection';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppSettings,
@@ -148,7 +150,7 @@ function isMod(e: KeyboardEvent) {
 }
 
 export default function App() {
-  const [notes, setNotes] = useState<Note[]>([]);
+  const { notes, notesRef, setNotes } = useNoteProjection();
   const [folders, setFolders] = useState<Folder[]>([]);
   const [ready, setReady] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -171,10 +173,11 @@ export default function App() {
   const [undo, setUndo] = useState<DeleteUndo | null>(null);
   const saveTimer = useRef<number | null>(null);
   const pendingSave = useRef<Note | null>(null);
+  const firstPendingAt = useRef(0);
+  const saving = useRef(new Map<string, Note>());
   const captureToastTimer = useRef<number | null>(null);
   const undoTimer = useRef<number | null>(null);
   const undoRef = useRef<DeleteUndo | null>(null);
-  const notesRef = useRef<Note[]>([]);
   const foldersRef = useRef<Folder[]>([]);
   const settingsRef = useRef<AppSettings>(settings);
   const dictionaryRef = useRef<PersonalDictionary>(dictionary);
@@ -183,7 +186,6 @@ export default function App() {
   const applyingRemote = useRef(false);
   const metadataUpdatedRef = useRef(loadWorkspaceUpdated());
   const discardEmptyDraftsRef = useRef<(keepId?: string | null) => Promise<Note[]>>(async () => []);
-  notesRef.current = notes;
   foldersRef.current = folders;
   settingsRef.current = settings;
   dictionaryRef.current = dictionary;
@@ -257,7 +259,7 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      let stored = await loadNotes();
+      let stored = await restoreCheckpoint(await loadNotes(), loadDraftState().touched, saveNotes);
       let storedFolders = await loadFolders();
       const seeded = await getMeta<boolean>('seeded');
       if (!seeded && stored.filter((n) => !n.deleted).length === 0) {
@@ -346,27 +348,32 @@ export default function App() {
     pendingSave.current = null;
     if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
     saveTimer.current = null;
-    if (pending && notesToPersist([pending], loadDraftState()).length) void saveNote(pending);
+    if (pending && notesToPersist([pending], loadDraftState()).length) {
+      const writes = saving.current;
+      writes.set(pending.id, pending);
+      void saveNote(pending).then(() => {
+        if (writes.get(pending.id) === pending) writes.delete(pending.id);
+      }).catch(error => console.error('No se pudo guardar la nota', error));
+    }
   }, []);
 
-  const persist = useCallback((next: Note) => {
-    setNotes((prev) => {
-      const updated = prev.map((n) => (n.id === next.id ? next : n));
-      notesRef.current = updated;
-      return updated;
-    });
+  const persist = useCallback((next: Note, typing = false) => {
+    setNotes(notesRef.current.map(n => n.id === next.id ? next : n), typing);
     const drafts = loadDraftState();
     if (notesToPersist([next], drafts).length === 0) return;
     if (pendingSave.current && pendingSave.current.id !== next.id) flushPendingSave();
+    const now = performance.now();
+    if (!pendingSave.current) firstPendingAt.current = now;
     pendingSave.current = next;
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(flushPendingSave, 180);
-    notifyLocalChange();
-  }, [notifyLocalChange, flushPendingSave]);
+    // Bound the unsaved window even when typing continuously.
+    const delay = Math.min(180, Math.max(0, firstPendingAt.current + 1000 - now));
+    saveTimer.current = window.setTimeout(flushPendingSave, delay);
+    engineRef.current?.notifyNoteEdit(next.id);
+  }, [setNotes, flushPendingSave, notesRef]);
 
   const persistNow = useCallback(async (nextNotes: Note[], structural = false, holdSync = false) => {
     setNotes(nextNotes);
-    notesRef.current = nextNotes;
     const drafts = loadDraftState();
     const ephemeralIds = new Set(untouchedDraftIds(nextNotes, drafts));
     // This snapshot supersedes delayed writes, including moves and deletions.
@@ -415,6 +422,10 @@ export default function App() {
   useEffect(() => {
     const onLeave = () => {
       flushPendingSave();
+      const writes = saving.current;
+      if (writes.size) {
+        checkpointEdits(notesRef.current.filter(note => writes.get(note.id) === note));
+      }
       void discardEmptyDrafts();
     };
     const onVisibility = () => {
@@ -471,6 +482,7 @@ export default function App() {
 
   const openOrCreate = useCallback(
     async (target: string) => {
+      const notes = notesRef.current;
       const found = resolveNote(target, notes);
       if (found) {
         const note = notes.find((n) => n.id === found.id);
@@ -482,7 +494,7 @@ export default function App() {
       await persistNow(next);
       openNote(created);
     },
-    [current?.folder, notes, openNote, persistNow],
+    [current?.folder, notesRef, openNote, persistNow],
   );
 
   const updateBody = useCallback(
@@ -495,7 +507,7 @@ export default function App() {
         saveDraftState(markDraftTouched(drafts, note.id));
       }
       if (touched.title === note.title) {
-        persist(touched);
+        persist(touched, true);
         return;
       }
       const previous = notesRef.current;
@@ -503,12 +515,12 @@ export default function App() {
       const next = nextNotes.find((item) => item.id === touched.id) ?? touched;
       persist(next);
       if (nextNotes.some((item, index) => item.id !== next.id && item.slug !== previous[index].slug)) {
-        notesRef.current = nextNotes;
         setNotes(nextNotes);
+        notifyLocalChange();
         void saveNotes(notesToPersist(nextNotes, loadDraftState()));
       }
     },
-    [persist],
+    [persist, notesRef, setNotes, notifyLocalChange],
   );
 
   const createBlank = useCallback(async (folder = '') => {
@@ -587,8 +599,8 @@ export default function App() {
             ...result.notes.filter((note) => !ephemeral.some((draft) => draft.id === note.id)),
             ...ephemeral,
           ]);
+          flushPendingSave();
           setNotes(remoteNotes);
-          notesRef.current = remoteNotes;
           await saveNotes(notesToPersist(remoteNotes, drafts));
           setFolders(result.folders);
           foldersRef.current = result.folders;

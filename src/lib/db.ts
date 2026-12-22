@@ -9,8 +9,15 @@ const NOTES = 'notes';
 const META = 'meta';
 const FOLDERS = 'folders';
 
+// Share the open connection so pagehide can enqueue a write immediately,
+// without waiting for another indexedDB.open event after the page is gone.
+let active: IDBDatabase | undefined;
+let opening: Promise<IDBDatabase> | undefined;
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (active) return Promise.resolve(active);
+  if (opening) return opening;
+  opening = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -18,9 +25,22 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(META)) db.createObjectStore(META);
       if (!db.objectStoreNames.contains(FOLDERS)) db.createObjectStore(FOLDERS, { keyPath: 'path' });
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      opening = undefined;
+      active = db;
+      db.onclose = db.onversionchange = () => {
+        if (active === db) active = undefined;
+        db.close();
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      opening = undefined;
+      reject(req.error);
+    };
   });
+  return opening;
 }
 
 function txDone(tx: IDBTransaction): Promise<void> {
@@ -49,10 +69,12 @@ export async function deleteNoteRecord(id: string): Promise<void> {
 }
 
 export async function saveNote(note: Note): Promise<void> {
-  const db = await openDb();
+  const db = active ?? await openDb();
   const tx = db.transaction(NOTES, 'readwrite');
   tx.objectStore(NOTES).put(normalizeNote(note));
-  await txDone(tx);
+  const done = txDone(tx);
+  tx.commit?.();
+  await done;
 }
 
 export async function saveNotes(notes: Note[]): Promise<void> {

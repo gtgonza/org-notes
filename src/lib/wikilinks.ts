@@ -5,6 +5,7 @@ import { slugify } from './slug';
 const WIKILINK_RE = /\[\[([^\]|#]+)(?:#([^\]|]+))?(?:\|([^\]]+))?\]\]/g;
 
 export function extractWikilinks(text: string): WikiLink[] {
+  if (!text.includes('[[')) return [];
   const mask = scanProtectedRegions(text);
   const links: WikiLink[] = [];
   const re = new RegExp(WIKILINK_RE.source, 'g');

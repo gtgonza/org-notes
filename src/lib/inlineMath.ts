@@ -39,6 +39,15 @@ export function findMathMatches(text: string): MathMatch[] {
       continue;
     }
 
+    if (text.startsWith('\\(', i)) {
+      const close = text.indexOf('\\)', i + 2);
+      if (close > i + 2 && !text.slice(i, close).includes('\n')) {
+        matches.push({ start: i, end: close + 2, latex: text.slice(i + 2, close), display: false });
+        i = close + 2;
+        continue;
+      }
+    }
+
     if (text.startsWith('$$', i)) {
       const close = text.indexOf('$$', i + 2);
       if (close !== -1) {

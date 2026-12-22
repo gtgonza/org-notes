@@ -35,17 +35,38 @@ export function markdownToDoc(markdown: string): MdNode {
 }
 
 export function docToMarkdown(doc: MdNode): string {
-  const blocks = normalizeBlocks(doc.content ?? []);
+  return joinMarkdownBlocks(normalizeBlocks(doc.content ?? []).map(encodeBlock));
+}
+
+// Keep the live editor and import/export on exactly the same spacing rules.
+export interface MarkdownBlock {
+  node: MdNode;
+  text: string;
+  lines: number;
+}
+
+function encodeBlock(node: MdNode): MarkdownBlock {
+  const text = serializeBlock(node, 0);
+  return { node, text, lines: text.split('\n').length };
+}
+
+export function encodeTopLevel(node: MdNode): MarkdownBlock[] {
+  return normalizeBlocks([node]).map(encodeBlock);
+}
+
+export function joinMarkdownBlocks(blocks: MarkdownBlock[], starts?: number[]): string {
   if (!blocks.length) return '';
   const parts: string[] = [];
-  blocks.forEach((node, index) => {
-    const chunk = serializeBlock(node, 0);
+  let line = 0;
+  blocks.forEach(({ node, text, lines }, index) => {
     if (index > 0) {
-      const prev = blocks[index - 1];
-      const blank = Boolean(node.attrs?.blankBefore) || needsBlankLine(prev, node);
+      const blank = Boolean(node.attrs?.blankBefore) || needsBlankLine(blocks[index - 1].node, node);
       parts.push(blank ? '\n\n' : '\n');
+      if (blank) line++;
     }
-    parts.push(chunk);
+    starts?.push(line);
+    parts.push(text);
+    line += lines;
   });
   return parts.join('').replace(/\n*$/, '\n');
 }
@@ -423,7 +444,7 @@ export function parseInline(text: string): MdNode[] | undefined {
   if (!text) return undefined;
   text = text.replace(/\n+/g, ' ');
   const nodes: MdNode[] = [];
-  const math = findMathMatches(text);
+  const math = findMathMatches(text).filter(match => !match.display);
   let cursor = 0;
   let mathIndex = 0;
 
@@ -666,7 +687,18 @@ function serializeListChild(node: MdNode, indent: number): string {
 
 function serializeInline(content?: MdNode[]): string {
   if (!content?.length) return '';
-  return content.map(serializeInlineNode).join('');
+  return content.map((node, index) => {
+    // Dollar delimiters are ambiguous next to currency, digits and other math.
+    if (node.type === 'inlineMath') {
+      const prev = content[index - 1];
+      const next = content[index + 1];
+      if (prev?.type === 'inlineMath' || next?.type === 'inlineMath' ||
+          /[\p{L}\p{N}$]$/u.test(prev?.text ?? '') || /^[\d$]/.test(next?.text ?? '')) {
+        return '\\(' + String(node.attrs?.latex ?? '') + '\\)';
+      }
+    }
+    return serializeInlineNode(node);
+  }).join('');
 }
 
 function serializeInlineNode(node: MdNode): string {
