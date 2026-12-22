@@ -1,4 +1,5 @@
 import type { Note } from '../types';
+import { titleFromBody } from './frontmatter';
 
 export const DRAFT_TITLE = 'Nueva nota';
 export const DRAFTS_KEY = 'org-notes-drafts';
@@ -66,6 +67,21 @@ export function shouldDiscardDraft(note: Note, state: DraftState): boolean {
   return isUntouchedBlankDraft(note);
 }
 
+/** Blank “Nueva nota” leftovers from the previous persist-on-create bug. */
+export function isGhostBlankDraft(note: Note): boolean {
+  if (note.deleted || !isUntouchedBlankDraft(note)) return false;
+  if (note.title.trim() && note.title.trim() !== DRAFT_TITLE) return false;
+  return note.id === 'nueva-nota' || note.id.startsWith('nueva-nota-') || note.slug === 'nueva-nota' || note.slug.startsWith('nueva-nota-');
+}
+
+export function isEphemeralDraft(note: Note, state: DraftState): boolean {
+  return shouldDiscardDraft(note, state);
+}
+
+export function untouchedDraftIds(notes: Note[], state: DraftState): string[] {
+  return notes.filter((note) => shouldDiscardDraft(note, state)).map((note) => note.id);
+}
+
 export function draftsToDiscard(notes: Note[], state: DraftState, keepId?: string | null): Note[] {
   return notes.filter((note) => note.id !== keepId && shouldDiscardDraft(note, state));
 }
@@ -79,4 +95,24 @@ export function discardDraftNotes(notes: Note[], discarded: Note[]): Note[] {
     }
     return [];
   });
+}
+
+export function notesToPersist(notes: Note[], state: DraftState): Note[] {
+  return notes.filter((note) => !shouldDiscardDraft(note, state));
+}
+
+export function editorBodyIsBlankDraft(body: string, createdTitle = DRAFT_TITLE): boolean {
+  return isUntouchedBlankDraft({ title: titleFromBody(body, ''), body }, createdTitle);
+}
+
+/** Editor round-trips such as `# Nueva nota\\n\\n` → `# Nueva nota\\n` are not user edits. */
+export function shouldIgnoreDraftEditorUpdate(note: Note, nextBody: string, state: DraftState): boolean {
+  if (!state.ids.includes(note.id) || state.touched.includes(note.id)) return false;
+  return isUntouchedBlankDraft(note) && editorBodyIsBlankDraft(nextBody);
+}
+
+export function shouldMarkDraftTouched(note: Note, nextBody: string, state: DraftState): boolean {
+  if (!state.ids.includes(note.id) || state.touched.includes(note.id)) return false;
+  if (shouldIgnoreDraftEditorUpdate(note, nextBody, state)) return false;
+  return nextBody !== note.body || !editorBodyIsBlankDraft(nextBody);
 }

@@ -65,7 +65,8 @@ export function TutorialModal(props: { onClose: () => void }) {
           <h4>Atajos útiles</h4>
           <ul>
             <li><kbd>Cmd/Ctrl + K</kbd> buscador rápido de notas.</li>
-            <li><strong>Captura rápida</strong> crea una nota nueva en Sin sección y la abre para escribir.</li>
+            <li><strong>Nueva nota</strong> abre un borrador en el editor. Si no lo editas, se descarta al salir.</li>
+            <li><strong>Captura rápida</strong> abre un recuadro para anotar algo sin salir de la nota actual y lo guarda en Sin sección.</li>
             <li><kbd>Cmd/Ctrl + Enter</kbd> marcar o desmarcar un pendiente.</li>
             <li><strong>Ortografía</strong> (con <strong>Agregar al diccionario</strong>) y <strong>Tamaño de texto</strong> están en el menú <code>...</code>.</li>
           </ul>

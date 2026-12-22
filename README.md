@@ -11,7 +11,7 @@ npm install
 npm run dev
 ```
 
-Las notas se guardan en este navegador. No hace falta configurar nada para empezar: hay una guía rápida y una nota de ejemplo con ecuaciones. **Captura rápida** crea una nota nueva en Sin sección.
+Las notas se guardan en este navegador. No hace falta configurar nada para empezar: hay una guía rápida y una nota de ejemplo con ecuaciones. **Nueva nota** abre un borrador en el editor; si lo dejas sin escribir, se descarta. **Captura rápida** abre un recuadro para anotar algo al vuelo y lo guarda como nota nueva en Sin sección.
 
 ## Publicar en GitHub Pages
 
@@ -49,7 +49,7 @@ También puedes exportar una nota en `.md` o todas en un `.zip`. El `.zip` conse
 
 ## Atajos
 
-- `Cmd/Ctrl+K` buscar, saltar o crear una nota
+- `Cmd/Ctrl+K` buscar, saltar, capturar o crear una nota
 - `Cmd/Ctrl+P` buscar o saltar a una nota
 - En Pendientes, `Lista` agrupa por fecha y `Calendario` muestra el mes
 - En el editor, `[[` sugiere notas y `@` en una tarea ofrece Hoy, Mañana o una fecha

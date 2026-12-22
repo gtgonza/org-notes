@@ -6,3 +6,14 @@ export function UndoToast(props: { message: string; onUndo: () => void }) {
     </div>
   );
 }
+
+export function CaptureToast(props: { message: string; onOpen?: () => void }) {
+  return (
+    <div className="undo-toast capture-toast" role="status">
+      <span>{props.message}</span>
+      {props.onOpen ? (
+        <button type="button" onClick={props.onOpen}>Abrir</button>
+      ) : null}
+    </div>
+  );
+}

@@ -65,7 +65,8 @@ Agrupa notas en secciones como Estudio o Trabajo. Elige una sección para ver su
 
 # Empieza por aquí
 
-- **Captura rápida** crea una nota nueva en Sin sección
+- **Nueva nota** abre un borrador; si no escribes nada, se descarta al salir
+- **Captura rápida** abre un recuadro para anotar algo y lo guarda en Sin sección
 - [[Mínimos cuadrados]] para ver ecuaciones y un enlace de vuelta
 `,
     }),

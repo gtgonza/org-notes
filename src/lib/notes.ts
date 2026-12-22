@@ -87,11 +87,6 @@ export function liveNotes(notes: Note[]): Note[] {
   return notes.filter((n) => !n.deleted).sort((a, b) => b.updated.localeCompare(a.updated));
 }
 
-/** Captura rápida always starts a blank note in Sin sección. */
-export function createQuickCaptureNote(existing: Note[]): Note {
-  return createNote('Nueva nota', existing, undefined, '');
-}
-
 export function currentNotePath(note: Note): string {
   return notePath(note);
 }
