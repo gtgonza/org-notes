@@ -22,7 +22,8 @@ import {
   setMeta,
 } from './lib/db';
 import { starterFolders, starterNotes } from './lib/starter';
-import { appendInboxEntry, assignNoteSlugs, createNote, findInbox, liveNotes, nowIso, touchNote } from './lib/notes';
+import { assignNoteSlugs, createNote, createQuickCaptureNote, liveNotes, nowIso, touchNote } from './lib/notes';
+import { homeHash, isLegacyInboxHash } from './lib/routes';
 import { memoryAfterNavigation, rememberOpenNote, resolveOpenNote, type OpenNoteMemory } from './lib/openNote';
 import {
   discardDraftNotes,
@@ -116,6 +117,7 @@ function parseRoute(): Route {
   if (hash.startsWith('/n/')) return { kind: 'note', slug: decodeURIComponent(hash.slice(3)) };
   if (hash === '/calendario' || hash === '/pendientes/calendario') return { kind: 'todos', mode: 'calendario' };
   if (hash === '/pendientes') return { kind: 'todos', mode: 'lista' };
+  if (isLegacyInboxHash(hash) || isLegacyInboxHash(`#${hash}`)) return { kind: 'home' };
   return { kind: 'home' };
 }
 
@@ -153,7 +155,6 @@ export default function App() {
   const [tag, setTag] = useState<string | null>(null);
   const [folds, setFolds] = useState<Record<string, number[]>>({});
   const [globalFold, setGlobalFold] = useState<GlobalFold>('all');
-  const [captureOpen, setCaptureOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
@@ -209,7 +210,14 @@ export default function App() {
   const openCount = useMemo(() => openTodos(notes).length, [notes]);
 
   useEffect(() => {
+    const redirectInbox = () => {
+      if (!isLegacyInboxHash(window.location.hash)) return false;
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${homeHash()}`);
+      return true;
+    };
+    redirectInbox();
     const onHash = () => {
+      redirectInbox();
       const next = parseRoute();
       // Real navigation: the URL decides which note is open.
       openNoteRef.current = memoryAfterNavigation(notesRef.current, next.kind === 'note' ? next.slug : null);
@@ -443,13 +451,21 @@ export default function App() {
 
   const createBlank = useCallback(async (folder = '') => {
     const remaining = await discardEmptyDrafts();
-    const created = createNote('Nueva nota', remaining, undefined, folder);
+    const created = folder ? createNote('Nueva nota', remaining, undefined, folder) : createQuickCaptureNote(remaining);
     if (folder) await persistFolders(ensureFolderPath(folders, folder));
     await persistNow([...remaining, created]);
     saveDraftState(registerDraft(loadDraftState(), created.id));
-    setSettings((s) => ({ ...s, selectedFolder: folder }));
+    setSettings((s) => ({
+      ...s,
+      selectedFolder: folder,
+      collapsedFolders: folder ? s.collapsedFolders : expandFolderPath(s.collapsedFolders, ''),
+    }));
     openNote(created);
   }, [discardEmptyDrafts, folders, openNote, persistFolders, persistNow]);
+
+  const createQuickCapture = useCallback(async () => {
+    await createBlank('');
+  }, [createBlank]);
 
   const moveNote = useCallback(async (note: Note, folder: string) => {
     const moved = moveNoteToFolder(note, folder, notes);
@@ -534,7 +550,6 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setCaptureOpen(false);
         setSwitcherOpen(false);
         setSettingsOpen(false);
         setFolderDialog(null);
@@ -547,7 +562,6 @@ export default function App() {
       }
       if (isMod(e) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setCaptureOpen(false);
         setSwitcherOpen(true);
       }
       if (isMod(e) && e.key.toLowerCase() === 'p') {
@@ -673,7 +687,7 @@ export default function App() {
           if (window.innerWidth <= 860) setDrawerOpen((open) => !open);
           else setSettings((s) => ({ ...s, sidebarCollapsed: !s.sidebarCollapsed }));
         }}
-        onCapture={() => setCaptureOpen(true)}
+        onCapture={() => void createQuickCapture()}
         onSearch={() => setSwitcherOpen(true)}
         onTodos={() => {
           void discardEmptyDrafts();
@@ -781,33 +795,7 @@ export default function App() {
         )}
       </main>
 
-      <button className={`fab ${route.kind === 'note' || route.kind === 'todos' ? 'fab-over-note' : ''}`} onClick={() => setCaptureOpen(true)} aria-label="Captura rápida">+</button>
-
-      {captureOpen && (
-        <CaptureModal
-          onClose={() => setCaptureOpen(false)}
-          onCreate={async (title) => {
-            const remaining = await discardEmptyDrafts();
-            const created = createNote(title || 'Nueva nota', remaining, undefined, current?.folder ?? '');
-            await persistNow([...remaining, created]);
-            setCaptureOpen(false);
-            openNote(created);
-          }}
-          onInbox={async (text) => {
-            let inbox = findInbox(notes);
-            let next = notes;
-            if (!inbox) {
-              inbox = createNote('Inbox', notes, '# Inbox\n\n');
-              next = [...notes, inbox];
-            }
-            const updated = appendInboxEntry(inbox, text);
-            next = next.map((n) => (n.id === updated.id ? updated : n));
-            await persistNow(next);
-            setCaptureOpen(false);
-            openNote(updated);
-          }}
-        />
-      )}
+      <button className={`fab ${route.kind === 'note' || route.kind === 'todos' ? 'fab-over-note' : ''}`} onClick={() => void createQuickCapture()} aria-label="Captura rápida">+</button>
 
       {switcherOpen && (
         <SwitcherModal
@@ -833,6 +821,10 @@ export default function App() {
             }
             if (item.kind === 'calendar') {
               go({ kind: 'todos', mode: 'calendario' });
+              return;
+            }
+            if (item.kind === 'capture') {
+              void createQuickCapture();
               return;
             }
             void (async () => {
@@ -1101,55 +1093,6 @@ function Backlinks(props: { items: { fromId: string; fromTitle: string; snippet:
   );
 }
 
-function CaptureModal(props: {
-  onClose: () => void;
-  onCreate: (title: string) => void;
-  onInbox: (text: string) => void;
-}) {
-  const [text, setText] = useState('');
-  const [mode, setMode] = useState<'inbox' | 'note'>('inbox');
-  return (
-    <div className="overlay" onClick={props.onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Captura rápida</h3>
-        <div className="mode-switch" role="group" aria-label="Destino de la captura">
-          <button className={`pill ${mode === 'inbox' ? 'active' : ''}`} onClick={() => setMode('inbox')}>Añadir a Inbox</button>
-          <button className={`pill ${mode === 'note' ? 'active' : ''}`} onClick={() => setMode('note')}>Nueva nota</button>
-        </div>
-        <textarea
-          className="field"
-          style={{ minHeight: '7rem', marginTop: '0.75rem' }}
-          autoFocus
-          placeholder={mode === 'inbox' ? 'Una idea, una tarea, un apunte…' : 'Título de la nota'}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && text.trim()) {
-              if (mode === 'inbox') props.onInbox(text);
-              else props.onCreate(text.trim());
-            }
-          }}
-        />
-        <p className="hint capture-hint">Pulsa {typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'}Intro para guardar.</p>
-        <div className="modal-actions">
-          <button className="text-btn" onClick={props.onClose}>Cancelar</button>
-          <button
-            className="primary"
-            disabled={!text.trim()}
-            onClick={() => {
-              if (!text.trim()) return;
-              if (mode === 'inbox') props.onInbox(text);
-              else props.onCreate(text.trim());
-            }}
-          >
-            Guardar
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function SwitcherModal(props: {
   notes: Note[];
   folders: Folder[];
@@ -1208,7 +1151,7 @@ function SwitcherModal(props: {
                     {sectionLabel(item.folder)}
                   </span>
                 ) : (
-                  <span>{item.kind === 'section' ? 'Sección' : item.kind === 'create' ? 'Nueva' : 'Ir'}</span>
+                  <span>{item.kind === 'section' ? 'Sección' : item.kind === 'create' || item.kind === 'capture' ? 'Nueva' : 'Ir'}</span>
                 )}
               </span>
               {item.kind === 'note' && item.snippet ? <span className="switcher-snippet">{item.snippet}</span> : null}

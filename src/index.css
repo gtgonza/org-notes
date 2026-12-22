@@ -1684,10 +1684,6 @@ button.mobile-only,
 
 .empty-main p { margin: 0.35rem 0; }
 
-.capture-hint {
-  margin: 0.45rem 0 0;
-}
-
 @media (max-width: 860px) {
   .app, .app.sidebar-collapsed { grid-template-columns: 1fr; height: auto; overflow: visible; }
   .sidebar {

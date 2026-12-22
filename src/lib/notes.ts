@@ -87,26 +87,9 @@ export function liveNotes(notes: Note[]): Note[] {
   return notes.filter((n) => !n.deleted).sort((a, b) => b.updated.localeCompare(a.updated));
 }
 
-export function findInbox(notes: Note[]): Note | undefined {
-  return liveNotes(notes).find((n) => n.slug === 'inbox' || n.title.toLowerCase() === 'inbox');
-}
-
-export function appendInboxEntry(inbox: Note, text: string, stamp = new Date()): Note {
-  const when = stamp.toLocaleString('es', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-  const entry = `- ${when} — ${text.trim()}`;
-  let body = inbox.body.replace(/\s*$/, '\n');
-  if (/^## Capturas\s*$/m.test(body)) {
-    body = `${body.replace(/\s*$/, '\n')}${entry}\n`;
-  } else {
-    body = `${body}\n## Capturas\n\n${entry}\n`;
-  }
-  return touchNote(inbox, { body });
+/** Captura rápida always starts a blank note in Sin sección. */
+export function createQuickCaptureNote(existing: Note[]): Note {
+  return createNote('Nueva nota', existing, undefined, '');
 }
 
 export function currentNotePath(note: Note): string {
