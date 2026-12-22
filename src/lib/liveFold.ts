@@ -1,7 +1,9 @@
+import type { Node as ProseNode } from '@tiptap/pm/model';
 import type { GlobalFold } from '../types';
 import { displayText, parseHeadingLine, parseHeadings } from './markdown';
 import { indentWidth, parseListLine } from './lists';
 import { hiddenLineSet, isHeadingFolded, subtreeRange } from './fold';
+import { docToMarkdown, type MdNode } from './liveMarkdown';
 
 export interface FoldTarget {
   kind: 'heading' | 'listItem';
@@ -63,6 +65,45 @@ export function createLineCursor(markdown: string) {
       });
     },
   };
+}
+
+export function markdownLineAtDocPos(doc: ProseNode, pos: number, markdown = docToMarkdown(doc.toJSON() as MdNode)): number {
+  const cursor = createLineCursor(markdown);
+  let found = 0;
+  let matched = false;
+  doc.descendants((node, nodePos) => {
+    if (matched) return false;
+    const end = nodePos + node.nodeSize;
+    const inside = pos >= nodePos && pos <= end;
+    if (node.type.name === 'heading') {
+      const line = cursor.heading(node.textContent);
+      if (inside && line >= 0) {
+        found = line;
+        matched = true;
+      }
+      return;
+    }
+    if (node.type.name === 'listItem' || node.type.name === 'taskItem') {
+      const text = node.firstChild?.textContent ?? node.textContent;
+      const line = cursor.listItem(text);
+      const first = node.firstChild;
+      const inFirst = first ? pos >= nodePos + 1 && pos <= nodePos + 1 + first.nodeSize : inside;
+      if (inFirst && line >= 0) {
+        found = line;
+        matched = true;
+      }
+      return;
+    }
+    if (node.isBlock && node.type.name !== 'doc' && node.type.name !== 'bulletList' && node.type.name !== 'orderedList' && node.type.name !== 'taskList' && node.textContent) {
+      const line = cursor.block(node.textContent);
+      if (inside && line >= 0) {
+        found = line;
+        matched = true;
+      }
+    }
+    return undefined;
+  });
+  return found;
 }
 
 export function headingHasContent(markdown: string, line: number): boolean {
