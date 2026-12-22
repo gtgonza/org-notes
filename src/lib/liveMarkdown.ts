@@ -19,7 +19,7 @@ export interface MdNode {
 interface ListItemDraft {
   indent: number;
   parsed: ParsedListLine;
-  children: ListItemDraft[];
+  body: Array<{ kind: 'paragraph'; text: string } | { kind: 'child'; item: ListItemDraft }>;
 }
 
 const FENCE_RE = /^(`{3,}|~{3,})(.*)$/;
@@ -27,13 +27,13 @@ const HEADING_TODO_RE = /^(TODO|DONE)\s+/;
 
 export function markdownToDoc(markdown: string): MdNode {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
-  const content = parseBlocks(lines, 0, lines.length);
+  const content = normalizeBlocks(parseBlocks(lines, 0, lines.length));
   if (!content.length) content.push(emptyParagraph());
   return { type: 'doc', content };
 }
 
 export function docToMarkdown(doc: MdNode): string {
-  const blocks = doc.content ?? [];
+  const blocks = normalizeBlocks(doc.content ?? []);
   if (!blocks.length) return '';
   const parts: string[] = [];
   blocks.forEach((node, index) => {
@@ -116,7 +116,7 @@ function parseBlocks(lines: string[], from: number, to: number): MdNode[] {
       continue;
     }
 
-    const heading = parseHeadingLine(line);
+    const heading = headingFromLine(line);
     if (heading) {
       push({
         type: 'heading',
@@ -169,7 +169,7 @@ function parseBlocks(lines: string[], from: number, to: number): MdNode[] {
     while (i < to) {
       const next = lines[i] ?? '';
       if (!next.trim()) break;
-      if (FENCE_RE.test(next) || parseHeadingLine(next) || parseListLine(next) || /^>\s?/.test(next)) break;
+      if (FENCE_RE.test(next) || headingFromLine(next) || parseListLine(next) || /^>\s?/.test(next)) break;
       if (next.trim() === '$$' || /^\$\$.+\$\$$/.test(next.trim()) || /^\s*([-*_])\1{2,}\s*$/.test(next)) break;
       para.push(next);
       i += 1;
@@ -180,28 +180,73 @@ function parseBlocks(lines: string[], from: number, to: number): MdNode[] {
   return nodes;
 }
 
-function collectList(lines: string[], start: number, to: number): { lists: MdNode[]; next: number } {
-  const items: ListItemDraft[] = [];
-  let i = start;
-  while (i < to) {
-    const parsed = parseListLine(lines[i] ?? '');
-    if (!parsed) break;
-    items.push({ indent: indentWidth(parsed.indent), parsed, children: [] });
-    i += 1;
-  }
-  return { lists: forestToLists(nestItems(items)), next: i };
+function headingFromLine(line: string): ReturnType<typeof parseHeadingLine> {
+  if (line.startsWith('\t')) return null;
+  const indent = line.match(/^ */)?.[0].length ?? 0;
+  if (indent > 3) return null;
+  return parseHeadingLine(line.slice(indent));
 }
 
-function nestItems(items: ListItemDraft[]): ListItemDraft[] {
+function leadingIndent(line: string): number {
+  return indentWidth(line.match(/^[ \t]*/)?.[0] ?? '');
+}
+
+function listContinues(lines: string[], index: number, to: number): boolean {
+  let i = index;
+  while (i < to && !(lines[i] ?? '').trim()) i += 1;
+  if (i >= to) return false;
+  const line = lines[i] ?? '';
+  if (headingFromLine(line)) return false;
+  const parsed = parseListLine(line);
+  if (parsed) return indentWidth(parsed.indent) > 0;
+  return leadingIndent(line) > 0;
+}
+
+function collectList(lines: string[], start: number, to: number): { lists: MdNode[]; next: number } {
   const roots: ListItemDraft[] = [];
   const stack: ListItemDraft[] = [];
-  for (const item of items) {
-    while (stack.length && item.indent <= stack[stack.length - 1].indent) stack.pop();
-    if (!stack.length) roots.push(item);
-    else stack[stack.length - 1].children.push(item);
-    stack.push(item);
+  let i = start;
+
+  const attachParagraph = (text: string, indent: number) => {
+    let owner = stack[stack.length - 1];
+    for (let s = stack.length - 1; s >= 0; s -= 1) {
+      if (stack[s].indent < indent) {
+        owner = stack[s];
+        break;
+      }
+    }
+    owner?.body.push({ kind: 'paragraph', text });
+  };
+
+  while (i < to) {
+    const line = lines[i] ?? '';
+    if (!line.trim()) {
+      if (!stack.length || !listContinues(lines, i, to)) break;
+      i += 1;
+      continue;
+    }
+    if (headingFromLine(line)) break;
+
+    const parsed = parseListLine(line);
+    if (parsed) {
+      const item: ListItemDraft = { indent: indentWidth(parsed.indent), parsed, body: [] };
+      while (stack.length && item.indent <= stack[stack.length - 1].indent) stack.pop();
+      if (!stack.length) roots.push(item);
+      else stack[stack.length - 1].body.push({ kind: 'child', item });
+      stack.push(item);
+      i += 1;
+      continue;
+    }
+
+    if (stack.length && leadingIndent(line) > 0) {
+      attachParagraph(line.trim(), leadingIndent(line));
+      i += 1;
+      continue;
+    }
+    break;
   }
-  return roots;
+
+  return { lists: forestToLists(roots), next: i };
 }
 
 function forestToLists(nodes: ListItemDraft[]): MdNode[] {
@@ -238,19 +283,94 @@ function buildList(kind: 'taskList' | 'orderedList' | 'bulletList', items: ListI
 }
 
 function itemToNode(item: ListItemDraft, kind: 'taskList' | 'orderedList' | 'bulletList'): MdNode {
-  const children = forestToLists(item.children);
-  const paragraph: MdNode = { type: 'paragraph', content: parseInline(item.parsed.content) };
+  const content: MdNode[] = [{ type: 'paragraph', content: parseInline(item.parsed.content) }];
+  let i = 0;
+  while (i < item.body.length) {
+    const part = item.body[i];
+    if (part.kind === 'paragraph') {
+      content.push({ type: 'paragraph', content: parseInline(part.text) });
+      i += 1;
+      continue;
+    }
+    const group: ListItemDraft[] = [];
+    const groupKind = listKind(part.item);
+    while (i < item.body.length) {
+      const next = item.body[i];
+      if (next.kind !== 'child' || listKind(next.item) !== groupKind) break;
+      group.push(next.item);
+      i += 1;
+    }
+    content.push(buildList(groupKind, group));
+  }
   if (kind === 'taskList') {
     return {
       type: 'taskItem',
       attrs: { checked: Boolean(item.parsed.checked) },
-      content: [paragraph, ...children],
+      content,
     };
   }
-  return {
-    type: 'listItem',
-    content: [paragraph, ...children],
+  return { type: 'listItem', content };
+}
+
+function isListType(type: string): boolean {
+  return type === 'bulletList' || type === 'orderedList' || type === 'taskList';
+}
+
+function normalizeBlocks(nodes: MdNode[]): MdNode[] {
+  const out: MdNode[] = [];
+  for (const node of nodes) {
+    if (isListType(node.type)) {
+      out.push(...splitListAroundHeadings(node));
+      continue;
+    }
+    if (node.content) {
+      out.push({ ...node, content: normalizeBlocks(node.content) });
+      continue;
+    }
+    out.push(node);
+  }
+  return out;
+}
+
+function splitListAroundHeadings(list: MdNode): MdNode[] {
+  const out: MdNode[] = [];
+  let pending: MdNode[] = [];
+
+  const flush = () => {
+    if (!pending.length) return;
+    out.push({ ...list, content: pending });
+    pending = [];
   };
+
+  for (const item of list.content ?? []) {
+    const kept: MdNode[] = [];
+    const children = item.content ?? [];
+    let sawHeading = false;
+    for (const child of children) {
+      if (child.type === 'heading') {
+        sawHeading = true;
+        if (kept.length) pending.push({ ...item, content: kept.splice(0, kept.length) });
+        flush();
+        out.push(child);
+        continue;
+      }
+      if (!sawHeading) {
+        kept.push(child);
+        continue;
+      }
+      if (isListType(child.type)) {
+        flush();
+        out.push(...splitListAroundHeadings(child));
+        continue;
+      }
+      flush();
+      out.push(child);
+    }
+    if (!sawHeading) pending.push(item);
+    else if (kept.length) pending.push({ ...item, content: kept });
+  }
+  flush();
+  return out;
 }
 
 export function parseInline(text: string): MdNode[] | undefined {
@@ -471,12 +591,23 @@ function serializeList(node: MdNode, indent: number): string {
       const [first, ...rest] = item.content ?? [];
       const head = first?.type === 'paragraph' ? serializeInline(first.content) : serializeBlock(first ?? emptyParagraph(), 0);
       const nested = rest
-        .map((child) => serializeBlock(child, indent + 1))
+        .map((child) => serializeListChild(child, indent + 1))
         .filter(Boolean)
         .join('\n');
       return nested ? `${pad}${marker}${head}\n${nested}` : `${pad}${marker}${head}`;
     })
     .join('\n');
+}
+
+function serializeListChild(node: MdNode, indent: number): string {
+  if (node.type === 'paragraph') {
+    const pad = '  '.repeat(indent);
+    return `${pad}${serializeInline(node.content)}`.trimEnd();
+  }
+  if (node.type === 'heading') {
+    return serializeBlock(node, 0);
+  }
+  return serializeBlock(node, indent);
 }
 
 function serializeInline(content?: MdNode[]): string {

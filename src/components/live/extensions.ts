@@ -6,11 +6,10 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { EditorView } from '@tiptap/pm/view';
 import type { Node as ProseNode } from '@tiptap/pm/model';
 import type { GlobalFold } from '../../types';
-import { hiddenLineSet, isHeadingFolded } from '../../lib/fold';
-import { parseHeadings } from '../../lib/markdown';
+import { isHeadingFolded } from '../../lib/fold';
 import { canCloseInlineMath, canOpenInlineMath } from '../../lib/inlineMath';
 import { docToMarkdown, headingTodoFromText, type MdNode } from '../../lib/liveMarkdown';
-import { lineForText } from '../../lib/liveLines';
+import { createLineCursor, headingHasContent, liveHiddenLines } from '../../lib/liveFold';
 import { renderMath } from '../../lib/math';
 
 export interface LiveEditorHandlers {
@@ -287,10 +286,6 @@ export const BlockMath = Node.create({
   },
 });
 
-function headingLineForNode(markdown: string, node: ProseNode, used: Set<number>): number {
-  return lineForText(markdown, node.textContent, used);
-}
-
 function headingFolded(level: number, line: number, folded: number[], globalFold: GlobalFold): boolean {
   return isHeadingFolded(
     { line, level, text: '', todo: null, raw: '' },
@@ -299,17 +294,40 @@ function headingFolded(level: number, line: number, folded: number[], globalFold
   );
 }
 
+function isListNode(name: string): boolean {
+  return name === 'bulletList' || name === 'orderedList' || name === 'taskList';
+}
+
+function isListItemNode(name: string): boolean {
+  return name === 'listItem' || name === 'taskItem';
+}
+
 function buildFoldDecorations(doc: ProseNode, state: FoldPluginState): DecorationSet {
   const markdown = docToMarkdown(doc.toJSON() as MdNode);
-  const hidden = hiddenLineSet(markdown, state.folded, state.globalFold);
-  const headings = parseHeadings(markdown);
-  const used = new Set<number>();
+  const hidden = liveHiddenLines(markdown, state.folded, state.globalFold);
+  const cursor = createLineCursor(markdown);
+  const lineByPos = new Map<number, number>();
   const decorations: Decoration[] = [];
-  const foldedLists = new Set(state.folded);
-  const foldedHeadings = new Set(state.folded);
-  let hideDeeperThan: number | null = null;
-  const headingLinesUsed = new Set<number>();
+  const foldedLines = new Set(state.folded);
 
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'heading') {
+      lineByPos.set(pos, cursor.heading(node.textContent));
+      return;
+    }
+    if (isListItemNode(node.type.name)) {
+      const text = node.firstChild?.textContent ?? node.textContent;
+      lineByPos.set(pos, cursor.listItem(text));
+      return;
+    }
+    const parent = doc.resolve(pos).parent;
+    if (isListItemNode(parent.type.name)) return;
+    if (node.isBlock && node.type.name !== 'doc' && !isListNode(node.type.name) && node.textContent) {
+      lineByPos.set(pos, cursor.block(node.textContent));
+    }
+  });
+
+  let hideDeeperThan: number | null = null;
   doc.forEach((node, offset) => {
     if (state.globalFold === 'overview') {
       if (!(node.type.name === 'heading' && Number(node.attrs.level) === 1)) {
@@ -325,9 +343,13 @@ function buildFoldDecorations(doc: ProseNode, state: FoldPluginState): Decoratio
     }
     if (node.type.name === 'heading') {
       const level = Number(node.attrs.level ?? 1);
+      if (hideDeeperThan != null && level > hideDeeperThan) {
+        decorations.push(Decoration.node(offset, offset + node.nodeSize, { class: 'is-folded-hidden' }));
+        return;
+      }
       if (hideDeeperThan != null && level <= hideDeeperThan) hideDeeperThan = null;
-      const line = headingLineForNode(markdown, node, headingLinesUsed);
-      if (line >= 0 && foldedHeadings.has(line)) hideDeeperThan = level;
+      const line = lineByPos.get(offset) ?? -1;
+      if (line >= 0 && foldedLines.has(line)) hideDeeperThan = level;
       return;
     }
     if (hideDeeperThan != null) {
@@ -337,26 +359,32 @@ function buildFoldDecorations(doc: ProseNode, state: FoldPluginState): Decoratio
 
   doc.descendants((node, pos) => {
     if (node.type.name === 'heading') {
-      const text = node.textContent;
-      const line = lineForText(markdown, text, used);
+      const line = lineByPos.get(pos) ?? -1;
       if (line < 0) return;
+      if (hidden.has(line)) {
+        decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'is-folded-hidden', 'data-line': String(line) }));
+        return;
+      }
       const level = Number(node.attrs.level ?? 1);
-      const folded = headingFolded(level, line, state.folded, state.globalFold);
+      const foldable = headingHasContent(markdown, line);
+      const folded = foldable && headingFolded(level, line, state.folded, state.globalFold);
       decorations.push(
         Decoration.node(pos, pos + node.nodeSize, {
           'data-line': String(line),
           class: folded ? 'is-fold-source' : '',
         }),
       );
-      decorations.push(
-        Decoration.widget(pos, () => foldButton(line, folded, state), { side: -1, ignoreSelection: true }),
-      );
+      if (foldable) {
+        decorations.push(
+          Decoration.widget(pos + 1, () => foldButton(line, folded, state), { side: -1, ignoreSelection: true }),
+        );
+      }
       return;
     }
 
-    if (node.type.name === 'bulletList' || node.type.name === 'orderedList' || node.type.name === 'taskList') {
-      const text = node.firstChild?.firstChild?.textContent ?? node.firstChild?.textContent ?? '';
-      const line = lineForText(markdown, text, new Set(used));
+    if (isListNode(node.type.name)) {
+      const firstItem = node.firstChild;
+      const line = firstItem ? (lineByPos.get(pos + 1) ?? -1) : -1;
       if (line >= 0 && hidden.has(line)) {
         decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'is-folded-hidden', 'data-line': String(line) }));
         return false;
@@ -364,35 +392,33 @@ function buildFoldDecorations(doc: ProseNode, state: FoldPluginState): Decoratio
       return;
     }
 
-    if (node.type.name === 'listItem' || node.type.name === 'taskItem') {
-      const text = node.firstChild?.textContent ?? node.textContent;
-      const line = lineForText(markdown, text, used);
+    if (isListItemNode(node.type.name)) {
+      const line = lineByPos.get(pos) ?? -1;
       const hasChildren = node.childCount > 1;
       if (line >= 0 && hidden.has(line)) {
         decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'is-folded-hidden', 'data-line': String(line) }));
-        return;
+        return false;
       }
       if (line >= 0) {
         decorations.push(Decoration.node(pos, pos + node.nodeSize, { 'data-line': String(line) }));
       }
       if (hasChildren && line >= 0) {
-        const folded = foldedLists.has(line);
+        const folded = state.globalFold === 'all' && foldedLines.has(line);
         decorations.push(
           Decoration.widget(pos + 1, () => foldButton(line, folded, state), { side: -1, ignoreSelection: true }),
         );
         if (folded) {
-          node.forEach((child, offset) => {
-            if (child.type.name === 'bulletList' || child.type.name === 'orderedList' || child.type.name === 'taskList') {
-              const start = pos + 1 + offset;
-              decorations.push(Decoration.node(start, start + child.nodeSize, { class: 'is-folded-hidden' }));
-            }
+          node.forEach((child, offset, index) => {
+            if (index === 0) return;
+            const start = pos + 1 + offset;
+            decorations.push(Decoration.node(start, start + child.nodeSize, { class: 'is-folded-hidden' }));
           });
+          const first = node.firstChild;
+          const badgePos = first ? pos + first.nodeSize : pos + node.nodeSize - 1;
           decorations.push(
-            Decoration.widget(pos + node.nodeSize - 1, () => {
-              const badge = document.createElement('span');
-              badge.className = 'fold-badge-wrap';
-              badge.innerHTML = `<span class="fold-badge">${Math.max(1, node.childCount - 1)}</span><span class="fold-ellipsis">…</span>`;
-              return badge;
+            Decoration.widget(badgePos, () => foldBadge(Math.max(1, node.childCount - 1)), {
+              side: 1,
+              ignoreSelection: true,
             }),
           );
         }
@@ -400,10 +426,8 @@ function buildFoldDecorations(doc: ProseNode, state: FoldPluginState): Decoratio
       return;
     }
 
-    if (node.isBlock && node.type.name !== 'doc' && node.type.name !== 'bulletList' && node.type.name !== 'orderedList' && node.type.name !== 'taskList') {
-      const text = node.textContent;
-      if (!text) return;
-      const line = lineForText(markdown, text.slice(0, 48), used);
+    if (node.isBlock && node.type.name !== 'doc' && !isListNode(node.type.name)) {
+      const line = lineByPos.get(pos) ?? -1;
       if (line >= 0 && hidden.has(line) && node.type.name !== 'heading') {
         decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: 'is-folded-hidden', 'data-line': String(line) }));
       } else if (line >= 0) {
@@ -412,8 +436,14 @@ function buildFoldDecorations(doc: ProseNode, state: FoldPluginState): Decoratio
     }
   });
 
-  void headings;
   return DecorationSet.create(doc, decorations);
+}
+
+function foldBadge(count: number): HTMLElement {
+  const badge = document.createElement('span');
+  badge.className = 'fold-badge-wrap';
+  badge.innerHTML = `<span class="fold-badge">${count}</span><span class="fold-ellipsis">…</span>`;
+  return badge;
 }
 
 function foldButton(line: number, folded: boolean, state: FoldPluginState): HTMLElement {

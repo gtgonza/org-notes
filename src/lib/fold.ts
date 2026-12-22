@@ -69,6 +69,12 @@ export function globalFoldLabel(level: GlobalFold): string {
   return 'Todo visible';
 }
 
+export function foldStatusLabel(level: GlobalFold, foldedCount: number): string {
+  if (level === 'all' && foldedCount > 0) return 'Parcial';
+  if (level === 'all') return 'Todo visible';
+  return globalFoldLabel(level);
+}
+
 export function isHeadingFolded(
   heading: Heading,
   foldedLines: Iterable<number>,

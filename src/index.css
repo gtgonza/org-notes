@@ -2221,7 +2221,9 @@ button.mobile-only,
 .live-editor h1,
 .live-editor h2,
 .live-editor h3,
-.live-editor h4 {
+.live-editor h4,
+.live-editor h5,
+.live-editor h6 {
   font-weight: 600;
   line-height: 1.25;
   margin: 1.35rem 0 0.48rem;
@@ -2285,21 +2287,50 @@ button.mobile-only,
   top: 0.18rem;
   width: 1.15rem;
   height: 1.25rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--muted);
   font-family: var(--sans);
   font-size: 0.82rem;
   line-height: 1;
   z-index: 1;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+
+.live-editor h1:hover .live-fold,
+.live-editor h2:hover .live-fold,
+.live-editor h3:hover .live-fold,
+.live-editor h4:hover .live-fold,
+.live-editor h5:hover .live-fold,
+.live-editor h6:hover .live-fold,
+.live-editor li:hover > .live-fold,
+.live-editor .live-fold:hover,
+.live-editor .live-fold:focus-visible,
+.live-editor .is-fold-source .live-fold {
+  opacity: 1;
+  color: var(--ink);
 }
 
 .live-editor li > .live-fold {
-  left: -2.45rem;
+  left: -2.55rem;
+  top: 0.22rem;
 }
 
 .live-editor h1 .live-fold,
 .live-editor h2 .live-fold,
-.live-editor h3 .live-fold {
+.live-editor h3 .live-fold,
+.live-editor h4 .live-fold,
+.live-editor h5 .live-fold,
+.live-editor h6 .live-fold {
+  left: -1.55rem;
   top: 0.28rem;
+}
+
+.live-editor h1 .live-fold {
+  top: 0.42rem;
 }
 
 .live-editor .is-folded-hidden {
@@ -2311,6 +2342,7 @@ button.mobile-only,
   align-items: center;
   gap: 0.2rem;
   margin-left: 0.35rem;
+  vertical-align: baseline;
 }
 
 .live-editor .fold-badge {
