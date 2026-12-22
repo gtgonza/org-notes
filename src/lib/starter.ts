@@ -65,26 +65,8 @@ Agrupa notas en secciones como Estudio o Trabajo. Elige una sección para ver su
 
 # Empieza por aquí
 
-- [[Inbox]] para capturar sin fricción
+- **Captura rápida** crea una nota nueva en Sin sección
 - [[Mínimos cuadrados]] para ver ecuaciones y un enlace de vuelta
-`,
-    }),
-    note({
-      id: 'inbox',
-      slug: 'inbox',
-      title: 'Inbox',
-      created: now,
-      updated: now,
-      body: `# Inbox
-
-Captura rápida. Lo que llegue aquí se puede ordenar después.
-
-## TODO Vaciar la bandeja cuando haya un rato #inbox @2026-12-21
-
-- [ ] Revisar la [[Guía rápida]] @2026-12-22
-- [ ] Abrir [[Mínimos cuadrados]] y plegar una sección
-
-## Capturas
 `,
     }),
     note({
@@ -96,7 +78,7 @@ Captura rápida. Lo que llegue aquí se puede ordenar después.
       updated: now,
       body: `# Mínimos cuadrados
 
-Nota de ejemplo para econometría. Relacionada con [[Guía rápida]] y [[Inbox]]. #ejemplo #econometria
+Nota de ejemplo para econometría. Relacionada con [[Guía rápida]]. #ejemplo #econometria
 
 ## El estimador OLS
 
