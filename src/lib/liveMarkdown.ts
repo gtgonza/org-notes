@@ -1,6 +1,7 @@
 import { findMathMatches } from './inlineMath';
 import { indentWidth, parseListLine, type ParsedListLine } from './lists';
 import { parseHeadingLine } from './markdown';
+import { normalizeProseMarkdown, normalizeUnicodeSpaces } from './whitespace';
 import type { TodoState } from '../types';
 
 export interface MdMark {
@@ -19,7 +20,8 @@ export interface MdNode {
 interface ListItemDraft {
   indent: number;
   parsed: ParsedListLine;
-  body: Array<{ kind: 'paragraph'; text: string } | { kind: 'child'; item: ListItemDraft }>;
+  lines: string[];
+  body: Array<{ kind: 'paragraph'; lines: string[] } | { kind: 'child'; item: ListItemDraft }>;
 }
 
 const FENCE_RE = /^(`{3,}|~{3,})(.*)$/;
@@ -121,7 +123,7 @@ function parseBlocks(lines: string[], from: number, to: number): MdNode[] {
       push({
         type: 'heading',
         attrs: { level: Math.min(heading.level, 6), todo: heading.todo },
-        content: parseInline(heading.text),
+        content: inlineFromMarkdownLines([heading.text]),
       });
       i += 1;
       continue;
@@ -174,7 +176,7 @@ function parseBlocks(lines: string[], from: number, to: number): MdNode[] {
       para.push(next);
       i += 1;
     }
-    push({ type: 'paragraph', content: parseInline(para.join('\n')) });
+    push({ type: 'paragraph', content: inlineFromMarkdownLines(para) });
   }
 
   return nodes;
@@ -207,7 +209,9 @@ function collectList(lines: string[], start: number, to: number): { lists: MdNod
   const stack: ListItemDraft[] = [];
   let i = start;
 
-  const attachParagraph = (text: string, indent: number) => {
+  let pendingBlank = false;
+
+  const ownerForIndent = (indent: number) => {
     let owner = stack[stack.length - 1];
     for (let s = stack.length - 1; s >= 0; s -= 1) {
       if (stack[s].indent < indent) {
@@ -215,13 +219,29 @@ function collectList(lines: string[], start: number, to: number): { lists: MdNod
         break;
       }
     }
-    owner?.body.push({ kind: 'paragraph', text });
+    return owner;
+  };
+
+  const attachContinuation = (text: string, indent: number) => {
+    const owner = ownerForIndent(indent);
+    if (!owner) return;
+    const last = owner.body[owner.body.length - 1];
+    if (!pendingBlank && last?.kind === 'paragraph') {
+      last.lines.push(text);
+      return;
+    }
+    if (!pendingBlank && !owner.body.length) {
+      owner.lines.push(text);
+      return;
+    }
+    owner.body.push({ kind: 'paragraph', lines: [text] });
   };
 
   while (i < to) {
     const line = lines[i] ?? '';
     if (!line.trim()) {
       if (!stack.length || !listContinues(lines, i, to)) break;
+      pendingBlank = true;
       i += 1;
       continue;
     }
@@ -229,17 +249,19 @@ function collectList(lines: string[], start: number, to: number): { lists: MdNod
 
     const parsed = parseListLine(line);
     if (parsed) {
-      const item: ListItemDraft = { indent: indentWidth(parsed.indent), parsed, body: [] };
+      const item: ListItemDraft = { indent: indentWidth(parsed.indent), parsed, lines: [parsed.content], body: [] };
       while (stack.length && item.indent <= stack[stack.length - 1].indent) stack.pop();
       if (!stack.length) roots.push(item);
       else stack[stack.length - 1].body.push({ kind: 'child', item });
       stack.push(item);
+      pendingBlank = false;
       i += 1;
       continue;
     }
 
     if (stack.length && leadingIndent(line) > 0) {
-      attachParagraph(line.trim(), leadingIndent(line));
+      attachContinuation(line, leadingIndent(line));
+      pendingBlank = false;
       i += 1;
       continue;
     }
@@ -283,12 +305,12 @@ function buildList(kind: 'taskList' | 'orderedList' | 'bulletList', items: ListI
 }
 
 function itemToNode(item: ListItemDraft, kind: 'taskList' | 'orderedList' | 'bulletList'): MdNode {
-  const content: MdNode[] = [{ type: 'paragraph', content: parseInline(item.parsed.content) }];
+  const content: MdNode[] = [{ type: 'paragraph', content: inlineFromMarkdownLines(item.lines) }];
   let i = 0;
   while (i < item.body.length) {
     const part = item.body[i];
     if (part.kind === 'paragraph') {
-      content.push({ type: 'paragraph', content: parseInline(part.text) });
+      content.push({ type: 'paragraph', content: inlineFromMarkdownLines(part.lines) });
       i += 1;
       continue;
     }
@@ -373,8 +395,33 @@ function splitListAroundHeadings(list: MdNode): MdNode[] {
   return out;
 }
 
+function inlineFromMarkdownLines(lines: string[]): MdNode[] | undefined {
+  const nodes: MdNode[] = [];
+  lines.forEach((line, index) => {
+    const cleaned = normalizeProseMarkdown(line.replace(/\\$/, ''));
+    if (index > 0) {
+      const prevHard = /( {2,}|\\)$/.test(lines[index - 1] ?? '');
+      if (prevHard) nodes.push({ type: 'hardBreak' });
+      else if (nodes.length && cleaned) appendInlineSpace(nodes);
+    }
+    const inline = parseInline(cleaned) ?? [];
+    nodes.push(...inline);
+  });
+  return nodes.length ? nodes : undefined;
+}
+
+function appendInlineSpace(nodes: MdNode[]) {
+  const last = nodes[nodes.length - 1];
+  if (last?.type === 'text') {
+    if (!(last.text ?? '').endsWith(' ')) last.text = `${last.text ?? ''} `;
+    return;
+  }
+  nodes.push({ type: 'text', text: ' ' });
+}
+
 export function parseInline(text: string): MdNode[] | undefined {
   if (!text) return undefined;
+  text = text.replace(/\n+/g, ' ');
   const nodes: MdNode[] = [];
   const math = findMathMatches(text);
   let cursor = 0;
@@ -590,11 +637,15 @@ function serializeList(node: MdNode, indent: number): string {
             : '- ';
       const [first, ...rest] = item.content ?? [];
       const head = first?.type === 'paragraph' ? serializeInline(first.content) : serializeBlock(first ?? emptyParagraph(), 0);
+      const headLines = head.split('\n');
+      const renderedHead = headLines
+        .map((line, lineIndex) => (lineIndex === 0 ? `${pad}${marker}${line}` : `${pad}  ${line}`))
+        .join('\n');
       const nested = rest
         .map((child) => serializeListChild(child, indent + 1))
         .filter(Boolean)
         .join('\n');
-      return nested ? `${pad}${marker}${head}\n${nested}` : `${pad}${marker}${head}`;
+      return nested ? `${renderedHead}\n${nested}` : renderedHead;
     })
     .join('\n');
 }
@@ -602,7 +653,10 @@ function serializeList(node: MdNode, indent: number): string {
 function serializeListChild(node: MdNode, indent: number): string {
   if (node.type === 'paragraph') {
     const pad = '  '.repeat(indent);
-    return `${pad}${serializeInline(node.content)}`.trimEnd();
+    return serializeInline(node.content)
+      .split('\n')
+      .map((line) => `${pad}${line}`.trimEnd())
+      .join('\n');
   }
   if (node.type === 'heading') {
     return serializeBlock(node, 0);
@@ -624,13 +678,14 @@ function serializeInlineNode(node: MdNode): string {
   }
   if (node.type === 'inlineMath') return `$${String(node.attrs?.latex ?? '')}$`;
   if (node.type === 'blockMath') return `$$${String(node.attrs?.latex ?? '')}$$`;
-  if (node.type === 'hardBreak') return '\n';
+  if (node.type === 'hardBreak') return '  \n';
   if (node.type !== 'text') return serializeInline(node.content);
 
   let text = node.text ?? '';
   const marks = node.marks ?? [];
   const code = marks.some((mark) => mark.type === 'code');
   if (code) return `\`${text}\``;
+  text = normalizeUnicodeSpaces(text).replace(/[ \t]{2,}/g, ' ');
   const link = marks.find((mark) => mark.type === 'link');
   if (marks.some((mark) => mark.type === 'italic')) text = `*${text}*`;
   if (marks.some((mark) => mark.type === 'bold')) text = `**${text}**`;

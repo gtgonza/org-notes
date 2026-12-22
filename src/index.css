@@ -2194,6 +2194,24 @@ button.mobile-only,
   caret-color: var(--ink);
 }
 
+.live-editor.ProseMirror,
+.live-editor.ProseMirror p,
+.live-editor.ProseMirror li,
+.live-editor.ProseMirror h1,
+.live-editor.ProseMirror h2,
+.live-editor.ProseMirror h3,
+.live-editor.ProseMirror h4,
+.live-editor.ProseMirror h5,
+.live-editor.ProseMirror h6,
+.live-editor.ProseMirror blockquote {
+  white-space: pre-wrap;
+}
+
+.live-editor.ProseMirror pre,
+.live-editor.ProseMirror pre code {
+  white-space: pre-wrap;
+}
+
 .live-editor p,
 .live-editor li {
   text-align: justify;
@@ -2252,6 +2270,10 @@ button.mobile-only,
 
 .live-editor li {
   position: relative;
+}
+
+.live-editor li > p {
+  margin: 0.16rem 0;
 }
 
 .live-editor ul[data-type="taskList"] {
@@ -2566,6 +2588,14 @@ button.mobile-only,
 }
 
 @media (max-width: 860px) {
+  .live-editor p,
+  .live-editor li,
+  .preview p,
+  .preview li {
+    text-align: left;
+    hyphens: manual;
+  }
+
   .tutorial-overlay {
     padding: 6vh 0.75rem 1rem;
   }

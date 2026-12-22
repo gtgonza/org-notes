@@ -105,7 +105,7 @@ describe('markdown round-trip for headings and multi-block lists', () => {
     const once = roundTripMarkdown(NOTE);
     expect(once).toContain('## Propósito del estudio');
     expect(once).toContain('## Cierre');
-    expect(once).toContain('  **Propuesta de política financiera de largo plazo (Respuesta oficio ord. N.° 1483)**');
+    expect(once).toContain('**Propuesta de política financiera de largo plazo (Respuesta oficio ord. N.° 1483)**');
     expect(once).toContain('  - Este documento responde una solicitud.');
     expect(once).toContain('  1. Mantener la sostenibilidad financiera de largo plazo.');
     expect(roundTripMarkdown(once)).toBe(once);
