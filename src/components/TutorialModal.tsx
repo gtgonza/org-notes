@@ -56,7 +56,8 @@ export function TutorialModal(props: { onClose: () => void }) {
         <section className="tutorial-section">
           <h4>Ecuaciones LaTeX</h4>
           <ul>
-            <li><code>$fórmula$</code> en línea y <code>$$fórmula$$</code> en bloque.</li>
+            <li><code>$fórmula$</code> en línea y <code>$$fórmula$$</code> en un párrafo propio para crear un bloque.</li>
+            <li>Haz clic en una fórmula para editarla. <kbd>Enter</kbd> confirma, <kbd>Esc</kbd> cancela y <kbd>Shift + Enter</kbd> agrega una línea en un bloque.</li>
             <li>Los montos como <code>US$ 1.800</code> no se rompen.</li>
           </ul>
         </section>

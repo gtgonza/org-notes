@@ -11,6 +11,7 @@ import { headingAtLine } from '../lib/markdown';
 import { docToMarkdown, markdownToDoc, type MdNode } from '../lib/liveMarkdown';
 import { markdownLineAtDocPos } from '../lib/liveFold';
 import {
+  enterListItem,
   indentListItems,
   moveListItems,
   outdentListItems,
@@ -19,7 +20,7 @@ import {
 } from '../lib/liveLists';
 import { looksLikeMarkdown, normalizePastedHTML, normalizePastedText } from '../lib/whitespace';
 import { sectionColor, sectionLabel } from '../lib/folderUi';
-import { toggleTodoOnLine } from '../lib/todos';
+import { closeHistory } from '@tiptap/pm/history';
 import { suggestNotes, wikilinkQueryAt } from '../lib/wikilinks';
 import {
   BlockMath,
@@ -105,10 +106,12 @@ export function LiveEditor(props: {
     [],
   );
 
+  // The editor is keyed by note id. Only parse initial content once per mount.
+  const [initialDoc] = useState(() => markdownToDoc(props.body));
   const editor = useEditor({
     immediatelyRender: true,
     extensions,
-    content: markdownToDoc(props.body),
+    content: initialDoc,
     editorProps: {
       attributes: {
         class: 'live-editor',
@@ -201,6 +204,7 @@ export function LiveEditor(props: {
   useEffect(() => {
     if (!editor) return;
     const incoming = props.body;
+    if (incoming === lastEmitted.current) return;
     const current = docToMarkdown(editor.getJSON() as MdNode);
     if (!shouldApplyExternalBody({ incoming, lastEmitted: lastEmitted.current, currentEditorMarkdown: current })) {
       lastEmitted.current = incoming === lastEmitted.current ? lastEmitted.current : current;
@@ -218,7 +222,7 @@ export function LiveEditor(props: {
   useEffect(() => {
     if (!editor) return;
     refreshFoldPlugin(editor.view, { folded: props.folded, globalFold: props.globalFold });
-  }, [editor, props.folded, props.globalFold, props.body]);
+  }, [editor, props.folded, props.globalFold]);
 
   useEffect(() => {
     if (!editor) return;
@@ -232,7 +236,8 @@ export function LiveEditor(props: {
     return () => editor.view.dom.removeEventListener('click', onClick);
   }, [editor, props]);
 
-  const before = editor ? textBeforeCursor(editor) : '';
+  const before = editor && editor.state.selection.empty && !editor.state.selection.$from.parent.type.spec.code
+    ? textBeforeCursor(editor) : '';
   const query = wikiDismissed ? null : wikilinkQueryAt(before, before.length);
   const suggestions = query ? suggestNotes(query.query, props.notes) : [];
   const dateQuery = dateDismissed || query ? null : dateQueryAt(before, before.length);
@@ -297,14 +302,17 @@ export function LiveEditor(props: {
   useEffect(() => {
     if (!editor) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
+      if (event.isComposing || editor.view.composing || event.defaultPrevented ||
+          (event.target instanceof Element && event.target.closest('input, textarea, button'))) return;
+      if ((event.key === 'Enter' || event.key === 'Tab') && keyStateRef.current.wikiOpen) return;
+      if (event.key === 'Enter' && keyStateRef.current.dateOpen) return;
+      if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey &&
+          enterListItem(editor.state, tr => editor.view.dispatch(tr))) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (event.key === 'Backspace' && editor.state.selection.empty) {
-        const { $from } = editor.state.selection;
-        if ($from.parent.type.name === 'heading' && !$from.parent.textContent && $from.parentOffset === 0) {
-          event.preventDefault();
-          event.stopPropagation();
-          return;
-        }
         if (outdentOnBackspace(editor.state, (tr) => editor.view.dispatch(tr))) {
           event.preventDefault();
           event.stopPropagation();
@@ -313,15 +321,19 @@ export function LiveEditor(props: {
       }
       if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
         event.preventDefault();
-        const markdown = docToMarkdown(editor.getJSON() as MdNode);
-        const line = markdownLineAtDocPos(editor.state.doc, editor.state.selection.from, markdown);
-        const next = toggleTodoOnLine(markdown, line);
-        if (next !== markdown) {
-          applyingExternal.current = true;
-          editor.commands.setContent(markdownToDoc(next), { emitUpdate: false });
-          applyingExternal.current = false;
-          lastEmitted.current = next;
-          props.onBody(next);
+        event.stopPropagation();
+        const { selection: { $from }, tr } = editor.state;
+        for (let depth = $from.depth; depth > 0; depth--) {
+          const node = $from.node(depth);
+          const pos = $from.before(depth);
+          if (node.type.name === 'heading') {
+            tr.setNodeAttribute(pos, 'todo', node.attrs.todo === 'TODO' ? 'DONE' : 'TODO');
+          } else if (node.type.name === 'taskItem') {
+            tr.setNodeAttribute(pos, 'checked', !node.attrs.checked);
+          } else if (node.type.name === 'listItem') break;
+          else continue;
+          editor.view.dispatch(closeHistory(tr));
+          break;
         }
         return;
       }
@@ -332,6 +344,7 @@ export function LiveEditor(props: {
           indentListItems(editor.state, (tr) => editor.view.dispatch(tr));
           return;
         }
+        if (editor.state.selection.$from.parent.type.name !== 'heading') return;
         const markdown = docToMarkdown(editor.getJSON() as MdNode);
         const line = markdownLineAtDocPos(editor.state.doc, editor.state.selection.from, markdown);
         if (headingAtLine(markdown, line) && editor.state.selection.empty) {

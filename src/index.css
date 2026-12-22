@@ -2600,6 +2600,20 @@ html.dark .quiet-filter-trigger::after,
   border-radius: 6px;
   padding: 0.1rem 0.35rem;
   min-width: 8rem;
+  max-width: 100%;
+  color: inherit;
+  text-align: left;
+}
+
+.live-editor textarea.math-source {
+  width: 100%;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.live-editor .math-source:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .live-editor .math-display .katex-display,

@@ -38,17 +38,45 @@ export function selectedListItems(state: EditorState): ListItemRef[] {
     return item ? [item] : [];
   }
 
+  // Start at the deepest list shared by both endpoints, not its outer item.
+  const { $to } = state.selection;
+  for (let d = $from.sharedDepth(to); d > 0; d--) {
+    const list = $from.node(d);
+    if (!isListNode(list)) continue;
+    const first = $from.index(d);
+    const last = $to.index(d);
+    const result: ListItemRef[] = [];
+    list.forEach((node, offset, index) => {
+      if (index >= first && index <= last) result.push({ node, pos: $from.start(d) + offset });
+    });
+    return result;
+  }
   const found: ListItemRef[] = [];
   state.doc.nodesBetween(from, to, (node, pos) => {
-    if (!isListItemNode(node)) return undefined;
-    const end = pos + node.nodeSize;
-    if (end > from && pos < to) found.push({ pos, node });
+    if (!isListItemNode(node)) return;
+    found.push({ pos, node });
     return false;
   });
+  return found;
+}
 
-  return found.filter(
-    (item) => !found.some((other) => other.pos !== item.pos && item.pos > other.pos && item.pos < other.pos + other.node.nodeSize),
-  );
+export function enterListItem(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+  const { $from, empty } = state.selection;
+  if (!empty || !$from.parent.isTextblock || $from.depth < 2 || $from.index(-1) !== 0) return false;
+  const item = $from.node(-1);
+  if (!isListItemNode(item) || $from.parentOffset !== $from.parent.content.size) return false;
+  if (item.childCount === 1) {
+    return !$from.parent.content.size && outdentListItems(state, dispatch);
+  }
+
+  // Splitting at the end of a parent would transfer its children to the new item.
+  const next = item.type.createAndFill();
+  if (!next) return false;
+  if (!dispatch) return true;
+  const pos = $from.after(-1);
+  const tr = state.tr.insert(pos, next);
+  dispatch(closeHistory(tr).setSelection(TextSelection.create(tr.doc, pos + 2)).scrollIntoView());
+  return true;
 }
 
 export function indentListItems(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
@@ -65,7 +93,7 @@ export function indentListItems(state: EditorState, dispatch?: (tr: Transaction)
   for (let i = jobs.length - 1; i >= 0; i -= 1) {
     tr = sinkGroup(tr, jobs[i].group, jobs[i].target);
   }
-  dispatch(closeHistory(tr).setSelection(restoreMovedSelection(state, tr, jobs)).scrollIntoView());
+  dispatch(closeHistory(tr).setSelection(restoreMovedSelection(state, tr)).scrollIntoView());
   return true;
 }
 
@@ -75,12 +103,11 @@ export function outdentListItems(state: EditorState, dispatch?: (tr: Transaction
   if (!dispatch) return true;
 
   let tr = state.tr;
-  const from = state.selection.from;
-  const to = state.selection.to;
+
   for (let i = groups.length - 1; i >= 0; i -= 1) {
     tr = liftGroup(tr, groups[i]);
   }
-  dispatch(closeHistory(tr).setSelection(restoreSelection(tr, from, to)).scrollIntoView());
+  dispatch(closeHistory(tr).setSelection(restoreMovedSelection(state, tr)).scrollIntoView());
   return true;
 }
 
@@ -128,9 +155,9 @@ export function moveListItems(
   const newIndex = direction === -1 ? startIndex - 1 : startIndex + 1;
   let newFirst = listPos + 1;
   for (let i = 0; i < newIndex; i += 1) newFirst += children[i].nodeSize;
-  const offset = state.selection.from - group[0].pos;
-  const head = state.selection.to - group[0].pos;
-  tr = closeHistory(tr).setSelection(selectionNear(tr, newFirst + offset, newFirst + head)).scrollIntoView();
+  const delta = newFirst - group[0].pos;
+  const { anchor, head } = state.selection;
+  tr = closeHistory(tr).setSelection(TextSelection.between(tr.doc.resolve(anchor + delta), tr.doc.resolve(head + delta))).scrollIntoView();
   dispatch(tr);
   return true;
 }
@@ -246,15 +273,25 @@ function liftGroup(tr: Transaction, group: ListItemRef[]): Transaction {
   const outer = outerDepth >= 0 ? $from.node(outerDepth) : null;
   const sameOuterList = Boolean(outer && isListNode(outer) && outer.type === list.type);
 
-  const removesWholeList = $from.index() === 0 && group.length === list.childCount;
-  if (removesWholeList) {
-    const listPos = $from.before();
-    tr = tr.delete(listPos, listPos + list.nodeSize);
-  } else {
-    tr = tr.delete(from, to);
+  // Preserve reading order: trailing siblings become children of the last
+  // lifted item. Keep any later mixed lists and continuation paragraphs too.
+  const tail: ProseNode[] = [];
+  const afterIndex = $from.index() + group.length;
+  if (afterIndex < list.childCount) {
+    tail.push(list.copy(list.content.cut(to - $from.start())));
   }
-
-  const mappedParent = tr.mapping.map(parentItemPos);
+  const listIndex = $from.index(parentItemDepth);
+  for (let i = listIndex + 1; i < parentItem.childCount; i++) tail.push(parentItem.child(i));
+  if (tail.length) {
+    const lastMoving = moving[moving.length - 1];
+    moving[moving.length - 1] = lastMoving.copy(lastMoving.content.append(Fragment.from(tail)));
+  }
+  let retained = parentItem.content.cut(0, $from.before() - $from.start(parentItemDepth));
+  if ($from.index() > 0) {
+    retained = retained.append(Fragment.from(list.copy(list.content.cut(0, $from.parentOffset))));
+  }
+  tr.replaceWith(parentItemPos, parentItemPos + parentItem.nodeSize, parentItem.copy(retained));
+  const mappedParent = parentItemPos;
   if (sameOuterList) {
     const insertAt = mappedParent + (tr.doc.nodeAt(mappedParent)?.nodeSize ?? parentItem.nodeSize);
     return tr.insert(insertAt, Fragment.from(moving));
@@ -319,61 +356,19 @@ function liftOutOfTopLevelList(
   return tr.replaceWith(listPos, listPos + list.nodeSize, Fragment.from(replacement));
 }
 
-function restoreMovedSelection(
-  state: EditorState,
-  tr: Transaction,
-  jobs: Array<{ group: ListItemRef[]; target: ListItemRef }>,
-): TextSelection {
-  const item = innermostListItem(state.selection.$from);
-  const endItem = innermostListItem(state.selection.$to);
-  if (!item) return restoreSelection(tr, state.selection.from, state.selection.to);
-  const job = jobs.find((entry) => entry.group.some((candidate) => candidate.pos === item.pos));
-  if (!job) return restoreSelection(tr, state.selection.from, state.selection.to);
-
-  const startPos = movedItemPos(tr, job, item.pos);
-  if (startPos < 0) return restoreSelection(tr, state.selection.from, state.selection.to);
-  const endPos = endItem ? movedItemPos(tr, job, endItem.pos) : startPos;
-  const from = startPos + (state.selection.from - item.pos);
-  const to = (endPos >= 0 ? endPos : startPos) + (state.selection.to - (endItem?.pos ?? item.pos));
-  return selectionNear(tr, from, to);
-}
-
-function movedItemPos(
-  tr: Transaction,
-  job: { group: ListItemRef[]; target: ListItemRef },
-  itemPos: number,
-): number {
-  const mappedTarget = tr.mapping.map(job.target.pos);
-  const targetNode = tr.doc.nodeAt(mappedTarget);
-  if (!targetNode) return -1;
-  let nestedList: ProseNode | null = null;
-  let nestedPos = -1;
-  targetNode.forEach((child, offset) => {
-    if (isListNode(child)) {
-      nestedList = child;
-      nestedPos = mappedTarget + 1 + offset;
-    }
+// delete + insert loses positions inside the deleted range. The immutable
+// textblocks survive both reparenting and unwrapping, even for identical text.
+function restoreMovedSelection(state: EditorState, tr: Transaction) {
+  const { $anchor, $head } = state.selection;
+  let anchor: number | undefined;
+  let head: number | undefined;
+  tr.doc.descendants((node, pos) => {
+    if (anchor != null && head != null) return false;
+    if (node === $anchor.parent) anchor = pos + 1 + $anchor.parentOffset;
+    if (node === $head.parent) head = pos + 1 + $head.parentOffset;
+    return !node.isTextblock;
   });
-  const list = nestedList as ProseNode | null;
-  if (!list || nestedPos < 0) return -1;
-  const groupIndex = job.group.findIndex((candidate) => candidate.pos === itemPos);
-  if (groupIndex < 0) return -1;
-  const startIndex = list.childCount - job.group.length;
-  let pos = nestedPos + 1;
-  for (let i = 0; i < startIndex + groupIndex; i += 1) pos += list.child(i).nodeSize;
-  return pos;
-}
-
-function restoreSelection(tr: Transaction, from: number, to: number): TextSelection {
-  return selectionNear(tr, tr.mapping.map(from, 1), tr.mapping.map(to, -1));
-}
-
-function selectionNear(tr: Transaction, from: number, to: number): TextSelection {
-  const max = tr.doc.content.size;
-  const safeFrom = Math.max(1, Math.min(from, max));
-  const safeTo = Math.max(1, Math.min(to, max));
-  const start = TextSelection.near(tr.doc.resolve(safeFrom), 1);
-  if (safeFrom === safeTo) return start as TextSelection;
-  const end = TextSelection.near(tr.doc.resolve(safeTo), -1);
-  return TextSelection.create(tr.doc, Math.min(start.from, end.from), Math.max(start.from, end.from));
+  const start = tr.doc.resolve(anchor ?? tr.mapping.map($anchor.pos));
+  if (state.selection.empty) return TextSelection.near(start);
+  return TextSelection.between(start, tr.doc.resolve(head ?? tr.mapping.map($head.pos)));
 }

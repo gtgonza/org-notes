@@ -4,7 +4,7 @@ import { history, undo } from '@tiptap/pm/history';
 import { splitListItem } from '@tiptap/pm/schema-list';
 import { describe, expect, it } from 'vitest';
 import { foldTargets, markdownLineAtDocPos } from './liveFold';
-import { moveListItems } from './liveLists';
+import { enterListItem, moveListItems } from './liveLists';
 import { docToMarkdown, markdownToDoc, roundTripMarkdown } from './liveMarkdown';
 import {
   indentListItems,
@@ -251,5 +251,51 @@ describe('live list indent and outdent', () => {
       restored = indented.apply(tr);
     })).toBe(true);
     expect(markdownOf(restored)).toBe(before);
+  });
+});
+
+describe('selection safety across structural edits', () => {
+  it.each(['- ', '1. ', '- [ ] '])('keeps the caret inside a lifted %s item', marker => {
+    const body = marker + 'A\n' + marker + 'B\n' + marker + 'C\n';
+    const state = stateFromMarkdown(body, 'B', true);
+    const next = apply(state, outdentOnBackspace).state;
+    expect(next.selection.empty).toBe(true);
+    expect(next.selection.$from.parent.textContent).toBe('B');
+    expect(next.apply(next.tr.insertText('X')).doc.textContent).toBe('AXBC');
+    next.doc.check();
+  });
+
+  it('does not move the outer item when selecting backwards in a nested list', () => {
+    let state = stateFromMarkdown('- A\n  - B\n  - Centro\n- D\n', 'Centro');
+    const end = state.selection.from;
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, end, end - 3)));
+    const nested = apply(state, indentListItems).state;
+    expect(markdownOf(nested)).toBe('- A\n  - B\n    - Centro\n- D\n');
+    expect(nested.selection.anchor - nested.selection.head).toBe(3);
+    expect(nested.doc.textBetween(nested.selection.from, nested.selection.to)).toBe('tro');
+    expect(apply(nested, outdentListItems).state.selection.eq(state.selection)).toBe(true);
+  });
+
+  it('preserves order when lifting the middle of a mixed list', () => {
+    const state = stateFromMarkdown('- A\n  1. B\n  2. C\n  3. D\n  - E\n- F\n', 'C');
+    const next = apply(state, outdentListItems).state;
+    next.doc.check();
+    expect(next.doc.textContent).toBe('ABCDEF');
+    expect(next.selection.$from.parent.textContent).toBe('C');
+    expect(next.selection.empty).toBe(true);
+    expect(apply(next, undo).state.doc.eq(state.doc)).toBe(true);
+  });
+
+  it('keeps the original subtree when Enter follows a parent label', () => {
+    const state = stateFromMarkdown('- A\n  - B\n- C\n', 'A');
+    const next = apply(state, enterListItem).state;
+    expect(markdownOf(next.apply(next.tr.insertText('X')))).toBe('- A\n  - B\n- X\n- C\n');
+  });
+
+  it('leaves an empty nested task without selecting the next item', () => {
+    const state = stateFromMarkdown('- A\n  - [ ] \n- B\n', null);
+    const next = apply(state, enterListItem).state;
+    expect(next.selection.empty).toBe(true);
+    expect(markdownOf(next.apply(next.tr.insertText('X')))).toBe('- A\n- [ ] X\n- B\n');
   });
 });

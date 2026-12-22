@@ -2,7 +2,7 @@ import type { Node as ProseNode } from '@tiptap/pm/model';
 import type { GlobalFold } from '../types';
 import { displayText, parseHeadingLine, parseHeadings } from './markdown';
 import { indentWidth, parseListLine } from './lists';
-import { hiddenLineSet, isHeadingFolded, subtreeRange } from './fold';
+import { hiddenLineSet, isHeadingFolded } from './fold';
 import { docToMarkdown, type MdNode } from './liveMarkdown';
 
 export interface FoldTarget {
@@ -106,16 +106,20 @@ export function markdownLineAtDocPos(doc: ProseNode, pos: number, markdown = doc
   return found;
 }
 
-export function headingHasContent(markdown: string, line: number): boolean {
-  const headings = parseHeadings(markdown);
-  const index = headings.findIndex((heading) => heading.line === line);
-  if (index < 0) return false;
+export function foldableHeadingLines(markdown: string, headings = parseHeadings(markdown)): Set<number> {
   const lines = markdown.split('\n');
-  const { end } = subtreeRange(headings, index, lines.length);
-  for (let i = line + 1; i < end; i += 1) {
-    if ((lines[i] ?? '').trim()) return true;
-  }
-  return false;
+  const result = new Set<number>();
+  // Only the next nonempty line matters. A sibling or ancestor ends this section.
+  headings.forEach((heading, index) => {
+    const next = nextNonEmpty(lines, heading.line + 1);
+    const following = headings[index + 1];
+    if (next >= 0 && (following?.line !== next || following.level > heading.level)) result.add(heading.line);
+  });
+  return result;
+}
+
+export function headingHasContent(markdown: string, line: number): boolean {
+  return foldableHeadingLines(markdown).has(line);
 }
 
 export function listItemHasContent(markdown: string, line: number): boolean {
@@ -155,8 +159,10 @@ export function liveHiddenLines(markdown: string, folded: Iterable<number>, glob
 export function foldTargets(markdown: string, foldedLines: Iterable<number>, globalFold: GlobalFold): FoldTarget[] {
   const folded = new Set(foldedLines);
   const targets: FoldTarget[] = [];
-  parseHeadings(markdown).forEach((heading) => {
-    const foldable = headingHasContent(markdown, heading.line);
+  const headings = parseHeadings(markdown);
+  const foldableLines = foldableHeadingLines(markdown, headings);
+  headings.forEach((heading) => {
+    const foldable = foldableLines.has(heading.line);
     targets.push({
       kind: 'heading',
       line: heading.line,

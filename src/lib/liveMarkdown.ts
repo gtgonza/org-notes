@@ -99,7 +99,7 @@ function parseBlocks(lines: string[], from: number, to: number): MdNode[] {
       continue;
     }
 
-    if (line.trim() === '$$') {
+    if (line.trim() === '$$' && lines.slice(i + 1, to).some(entry => entry.trim() === '$$')) {
       const buf: string[] = [];
       i += 1;
       while (i < to && (lines[i] ?? '').trim() !== '$$') {
@@ -697,7 +697,8 @@ function serializeInlineNode(node: MdNode): string {
 function needsBlankLine(prev: MdNode, next: MdNode): boolean {
   const lists = new Set(['bulletList', 'orderedList', 'taskList']);
   if (lists.has(prev.type) && lists.has(next.type)) return false;
-  if (prev.type === 'paragraph' && next.type === 'paragraph') return false;
+  // A single newline is parsed as a soft space, not an Enter between paragraphs.
+  if (prev.type === 'paragraph' && next.type === 'paragraph') return Boolean(prev.content?.length && next.content?.length);
   if (prev.type === 'heading' && next.type === 'heading') return false;
   return true;
 }

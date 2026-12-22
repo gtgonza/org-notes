@@ -54,7 +54,7 @@ import { noteHasTag } from './lib/tags';
 import { searchNotes } from './lib/search';
 import { computeBacklinks } from './lib/backlinks';
 import { foldStatusLabel, nextGlobalFold, toggleFoldedLine } from './lib/fold';
-import { collectTodos, openTodos, setDueDateOnLine, toggleTodoOnLine } from './lib/todos';
+import { collectTodos, setDueDateOnLine, toggleTodoOnLine } from './lib/todos';
 import { clampEditorFontSize } from './lib/fontSize';
 import { resolveNote } from './lib/wikilinks';
 import { switcherItems, type SwitcherItem } from './lib/switcher';
@@ -218,7 +218,7 @@ export default function App() {
 
   const backlinks = useMemo(() => computeBacklinks(notes), [notes]);
   const todos = useMemo(() => collectTodos(notes), [notes]);
-  const openCount = useMemo(() => openTodos(notes).length, [notes]);
+  const openCount = useMemo(() => todos.filter(todo => !todo.done).length, [todos]);
 
   useEffect(() => {
     const redirectInbox = () => {
@@ -341,6 +341,14 @@ export default function App() {
     engineRef.current?.markMetadataDirty();
   }, []);
 
+  const flushPendingSave = useCallback(() => {
+    const pending = pendingSave.current;
+    pendingSave.current = null;
+    if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    if (pending && notesToPersist([pending], loadDraftState()).length) void saveNote(pending);
+  }, []);
+
   const persist = useCallback((next: Note) => {
     setNotes((prev) => {
       const updated = prev.map((n) => (n.id === next.id ? next : n));
@@ -349,31 +357,22 @@ export default function App() {
     });
     const drafts = loadDraftState();
     if (notesToPersist([next], drafts).length === 0) return;
+    if (pendingSave.current && pendingSave.current.id !== next.id) flushPendingSave();
     pendingSave.current = next;
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      const pending = pendingSave.current;
-      pendingSave.current = null;
-      saveTimer.current = null;
-      if (!pending) return;
-      if (notesToPersist([pending], loadDraftState()).length === 0) return;
-      void saveNote(pending);
-    }, 180);
+    saveTimer.current = window.setTimeout(flushPendingSave, 180);
     notifyLocalChange();
-  }, [notifyLocalChange]);
+  }, [notifyLocalChange, flushPendingSave]);
 
   const persistNow = useCallback(async (nextNotes: Note[], structural = false, holdSync = false) => {
     setNotes(nextNotes);
     notesRef.current = nextNotes;
     const drafts = loadDraftState();
     const ephemeralIds = new Set(untouchedDraftIds(nextNotes, drafts));
-    if (pendingSave.current && ephemeralIds.has(pendingSave.current.id)) {
-      pendingSave.current = null;
-      if (saveTimer.current) {
-        window.clearTimeout(saveTimer.current);
-        saveTimer.current = null;
-      }
-    }
+    // This snapshot supersedes delayed writes, including moves and deletions.
+    if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    pendingSave.current = null;
     await saveNotes(notesToPersist(nextNotes, drafts));
     for (const id of ephemeralIds) await deleteNoteRecord(id);
     if (holdSync) return;
@@ -393,13 +392,6 @@ export default function App() {
     saveDraftState(nextState);
     const next = discardDraftNotes(notesRef.current, discarded);
     const discardedIds = new Set(discarded.map((note) => note.id));
-    if (pendingSave.current && discardedIds.has(pendingSave.current.id)) {
-      pendingSave.current = null;
-      if (saveTimer.current) {
-        window.clearTimeout(saveTimer.current);
-        saveTimer.current = null;
-      }
-    }
     setSettings((s) => ({
       ...s,
       lastNoteId: s.lastNoteId && discardedIds.has(s.lastNoteId) ? keepId ?? null : s.lastNoteId,
@@ -422,15 +414,21 @@ export default function App() {
 
   useEffect(() => {
     const onLeave = () => {
+      flushPendingSave();
       void discardEmptyDrafts();
     };
+    const onVisibility = () => {
+      if (document.hidden) flushPendingSave();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onLeave);
     window.addEventListener('beforeunload', onLeave);
     return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onLeave);
       window.removeEventListener('beforeunload', onLeave);
     };
-  }, [discardEmptyDrafts]);
+  }, [discardEmptyDrafts, flushPendingSave]);
 
   const persistFolders = useCallback(async (nextFolders: Folder[], holdSync = false) => {
     setFolders(nextFolders);
@@ -496,10 +494,15 @@ export default function App() {
       if (shouldMarkDraftTouched(note, body, drafts)) {
         saveDraftState(markDraftTouched(drafts, note.id));
       }
-      const nextNotes = assignNoteSlugs(notesRef.current.map((item) => (item.id === touched.id ? touched : item)));
+      if (touched.title === note.title) {
+        persist(touched);
+        return;
+      }
+      const previous = notesRef.current;
+      const nextNotes = assignNoteSlugs(previous.map((item) => (item.id === touched.id ? touched : item)));
       const next = nextNotes.find((item) => item.id === touched.id) ?? touched;
       persist(next);
-      if (nextNotes.some((item) => item.id !== next.id && item.slug !== notesRef.current.find((prev) => prev.id === item.id)?.slug)) {
+      if (nextNotes.some((item, index) => item.id !== next.id && item.slug !== previous[index].slug)) {
         notesRef.current = nextNotes;
         setNotes(nextNotes);
         void saveNotes(notesToPersist(nextNotes, loadDraftState()));

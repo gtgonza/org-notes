@@ -141,3 +141,14 @@ describe('external updates and Ortografía sync', () => {
     expect(restoreSelection({ from: 40, to: 44 }, 10)).toEqual({ from: 10, to: 10 });
   });
 });
+
+it('keeps an unmatched display delimiter from swallowing later note blocks', () => {
+  const doc = markdownToDoc('$$\ntexto\n\n# Sección\n\n- Pendiente\n');
+  expect(doc.content?.map(node => node.type)).toEqual(['paragraph', 'heading', 'bulletList']);
+});
+
+it('preserves separate Enter paragraphs while still joining soft Markdown wraps', () => {
+  const doc = markdownToDoc('uno\ndos\n\ntres');
+  for (const child of doc.content ?? []) delete child.attrs;
+  expect(docToMarkdown(doc)).toBe('uno dos\n\ntres\n');
+});

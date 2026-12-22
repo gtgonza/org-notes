@@ -158,6 +158,92 @@ try {
   assert(undone.topLevelOrdered === 1, `undo did not restore the top-level empty 1.: ${undone.html}`);
   assert(undone.nestedPolitica.length === 5, 'undo changed the Política sublist');
 
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(5000);
+  await seedAndOpen(page, [
+    '- Padre', '- Medio', '- Final', '', 'Antes $x+1$ luego', '', '$$y^2$$', '',
+    'Destino', '', '- [ ] Revisar', '- [ ] Otro', '', 'Escribir', '',
+  ].join('\n'));
+  const paragraph = text => page.locator('.live-editor p', { hasText: text }).first();
+  const press = async (...keys) => {
+    for (const key of keys) await page.keyboard.press(key);
+  };
+  const caret = async () => page.evaluate(() => {
+    const s = getSelection();
+    return s.isCollapsed && document.activeElement === document.querySelector('.live-editor');
+  });
+
+  await paragraph('Medio').click();
+  await press('End', 'Tab', 'Enter', 'Enter', 'X', 'Home', 'Backspace');
+  assert(await caret(), 'Backspace selected surrounding blocks');
+  await press('Y');
+  assert(await paragraph('YX').count() && await paragraph('Final').count() &&
+    await page.locator('.live-editor ul ul p', { hasText: 'Medio' }).count(), 'typing overwrote siblings');
+  await paragraph('Medio').click();
+  await press('End', 'ArrowLeft', 'Shift+Tab', 'Z');
+  assert(await paragraph('MediZo').count() && await caret(), 'Shift+Tab lost the caret offset');
+
+  const inline = page.locator('span.live-math').first();
+  const block = page.locator('div.live-math').first();
+  const source = page.locator('.math-source:visible');
+  await inline.locator('.katex').click();
+  await source.fill('x+2');
+  await press('Escape');
+  assert(await caret(), 'Escape lost editor focus');
+  await inline.locator('.katex').click();
+  assert(await source.inputValue() === 'x+1', 'Escape committed the formula');
+  await source.fill('x+3');
+  await press('Enter', 'Q');
+  assert(await inline.getAttribute('data-inline-math') === 'x+3', 'Enter lost formula');
+  assert(await inline.evaluate(el => el.nextSibling?.textContent === 'Q luego'), 'wrong caret after inline math');
+
+  await block.locator('.katex').click();
+  await source.fill('z^2');
+  await press('Shift+Enter', 'a', 'Enter', 'B');
+  assert(await paragraph('BDestino').count(), 'block math did not return focus to next paragraph');
+  await block.locator('.katex').click();
+  assert(await source.inputValue() === 'z^2\na', 'block line break lost');
+  await source.fill('z^3');
+  await paragraph('Revisar').click();
+  await press('End', 'Control+Enter', '!');
+  assert(await paragraph('Revisar!').count(), 'toggle moved caret');
+  assert(await block.getAttribute('data-block-math') === 'z^3', 'blur lost formula');
+
+  await paragraph('Escribir').click();
+  await press('End');
+  await page.keyboard.type(' $a+b$');
+  assert(await paragraph('Escribir').locator('.live-math').count() === 1, 'typed formula not converted');
+  await press('Enter');
+  await page.keyboard.type('$$a^2$$');
+  await press('T');
+  assert(await page.locator('div[data-block-math="a^2"]').count() === 1, 'typed block not converted');
+  assert(await paragraph(/^T$/).count() && await caret(), 'no caret after typed math block');
+  await press('Enter');
+  await page.keyboard.type('Segundo');
+  await page.waitForTimeout(350);
+  await page.reload({ waitUntil: 'networkidle' });
+  await paragraph('Segundo').waitFor();
+  assert(await paragraph(/^T$/).count() && await paragraph(/^Segundo$/).count(), 'paragraphs merged on reload');
+  assert(await page.locator('span[data-inline-math="x+3"]').count(), 'inline edit missing after reload');
+  assert(await page.locator('div[data-block-math="z^3"]').count(), 'block edit missing after reload');
+  assert(await paragraph('MediZo').count() && await paragraph('Final').count(), 'list changed on reload');
+  await paragraph('Otro').click();
+  await press('End', 'Tab', 'Enter', 'N');
+  assert(await page.locator('li li p', { hasText: /^N$/ }).count() && await caret(), 'task continuation lost');
+  await press('Enter', 'Enter', 'F');
+  assert(await page.locator('.live-editor > ul > li p', { hasText: /^F$/ }).count() &&
+    !await page.locator('li li p', { hasText: /^F$/ }).count(), 'empty task did not exit one level');
+  await paragraph('Revisar!').click();
+  await press('End', 'Enter', 'K');
+  assert(await page.locator('li li p', { hasText: 'Otro' }).evaluate(p =>
+    p.closest('li').parentElement.closest('li').textContent.includes('Revisar!')), 'Enter reassigned children');
+  assert(await paragraph(/^K$/).count() && await caret(), 'Enter on a parent selected the next block');
+  await paragraph('Segundo').click();
+  await press('End');
+  await page.keyboard.type(' US$100 y US$200');
+  assert(!await paragraph('Segundo').locator('.live-math').count(), 'currency became a formula');
+  assert(!errors.length, errors.join('\n'));
   console.log('headless Chrome list keyboard test passed');
 } finally {
   await browser.close();
