@@ -3,7 +3,7 @@ import { editorSnapshot } from '../../lib/editorSnapshot';
 import type { NodeViewRendererProps } from '@tiptap/core';
 import type { Node as ProseNode } from '@tiptap/pm/model';
 import type { EditorView } from '@tiptap/pm/view';
-import { closeHistory } from '@tiptap/pm/history';
+import { runCommand } from '../../lib/editorCommands';
 import { Selection, TextSelection } from '@tiptap/pm/state';
 import katex from 'katex';
 import { renderMath } from '../../lib/math';
@@ -21,6 +21,7 @@ export function mathNodeView(display: boolean) {
       const latex = String(current.attrs.latex ?? '');
       dom.setAttribute(display ? 'data-block-math' : 'data-inline-math', latex);
       dom.setAttribute('aria-label', latex);
+      if (current.attrs.blockId) dom.dataset.blockId = current.attrs.blockId;
       dom.innerHTML = renderMath(latex, display);
     };
     paint(node);
@@ -220,8 +221,7 @@ function openFormula(view: EditorView, display: boolean, pos?: number) {
       if (next) tr.setSelection(next).scrollIntoView();
     } else if (focus && !tr.docChanged) tr.setSelection(range);
     if (tr.docChanged || tr.selectionSet) {
-      view.dispatch(closeHistory(tr));
-      if (tr.docChanged) view.dispatch(closeHistory(view.state.tr));
+      runCommand(view,{type:'commit',transaction:tr});
     }
     if (focus) view.focus();
   }

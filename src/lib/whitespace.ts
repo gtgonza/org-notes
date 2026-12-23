@@ -25,13 +25,15 @@ export function normalizeProseMarkdown(text: string): string {
   return out.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').trim();
 }
 
+export function markdownLine(line:string) {
+  const hardBreak=/( {2,}|\\)$/.test(line.replace(/\t/g,'  '));
+  return {text:normalizeProseMarkdown(line.replace(/\\$/, '')),hardBreak};
+}
+
 export function markdownLinesToPlain(lines: string[]): { text: string; hardBreakAfter: boolean[] } {
-  const hardBreakAfter = lines.map((line) => /( {2,}|\\)$/.test(line.replace(/\t/g, '  ')));
-  const pieces = lines.map((line, index) => {
-    const stripped = line.replace(/\\$/, '').replace(/[ \t]+$/g, '');
-    const normalized = normalizeProseMarkdown(stripped);
-    return index === 0 ? normalized : normalized.replace(/^\s+/, '');
-  });
+  const parsed=lines.map(markdownLine);
+  const hardBreakAfter=parsed.map(line=>line.hardBreak);
+  const pieces=parsed.map(line=>line.text);
   let text = '';
   pieces.forEach((piece, index) => {
     if (index === 0) {

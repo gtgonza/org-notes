@@ -1,7 +1,7 @@
 import { findMathMatches } from './inlineMath';
 import { indentWidth, parseListLine, type ParsedListLine } from './lists';
 import { parseHeadingLine } from './markdown';
-import { normalizeProseMarkdown, normalizeUnicodeSpaces } from './whitespace';
+import { markdownLine, normalizeUnicodeSpaces } from './whitespace';
 import type { TodoState } from '../types';
 
 export interface MdMark {
@@ -54,17 +54,20 @@ export function encodeTopLevel(node: MdNode): MarkdownBlock[] {
   return normalizeBlocks([node]).map(encodeBlock);
 }
 
-export function joinMarkdownBlocks(blocks: MarkdownBlock[], starts?: number[]): string {
+export function joinMarkdownBlocks(blocks: MarkdownBlock[], starts?: number[], offsets?: number[]): string {
   if (!blocks.length) return '';
   const parts: string[] = [];
-  let line = 0;
+  let line = 0, offset = 0;
   blocks.forEach(({ node, text, lines }, index) => {
     if (index > 0) {
       const blank = Boolean(node.attrs?.blankBefore) || needsBlankLine(blocks[index - 1].node, node);
       parts.push(blank ? '\n\n' : '\n');
+      offset += blank ? 2 : 1;
       if (blank) line++;
     }
     starts?.push(line);
+    offsets?.push(offset);
+    offset += text.length;
     parts.push(text);
     line += lines;
   });
@@ -120,16 +123,14 @@ function parseBlocks(lines: string[], from: number, to: number): MdNode[] {
       continue;
     }
 
-    if (line.trim() === '$$' && lines.slice(i + 1, to).some(entry => entry.trim() === '$$')) {
-      const buf: string[] = [];
-      i += 1;
-      while (i < to && (lines[i] ?? '').trim() !== '$$') {
-        buf.push(lines[i] ?? '');
-        i += 1;
+    if (line.trim() === '$$') {
+      let close = i+1;
+      while (close < to && lines[close].trim() !== '$$') close++;
+      if (close < to) {
+        push({ type:'blockMath', attrs:{latex:lines.slice(i+1,close).join('\n')} });
+        i = close+1;
+        continue;
       }
-      if (i < to) i += 1;
-      push({ type: 'blockMath', attrs: { latex: buf.join('\n') } });
-      continue;
     }
 
     const displayOneLine = line.trim().match(/^\$\$(.+)\$\$$/);
@@ -162,12 +163,8 @@ function parseBlocks(lines: string[], from: number, to: number): MdNode[] {
         quote.push((lines[i] ?? '').replace(/^>\s?/, ''));
         i += 1;
       }
-      push({
-        type: 'blockquote',
-        content: parseBlocks(quote, 0, quote.length).length
-          ? parseBlocks(quote, 0, quote.length)
-          : [emptyParagraph()],
-      });
+      const content = parseBlocks(quote, 0, quote.length);
+      push({ type: 'blockquote', content: content.length ? content : [emptyParagraph()] });
       continue;
     }
 
@@ -418,13 +415,14 @@ function splitListAroundHeadings(list: MdNode): MdNode[] {
 
 function inlineFromMarkdownLines(lines: string[]): MdNode[] | undefined {
   const nodes: MdNode[] = [];
+  let previousBreak=false;
   lines.forEach((line, index) => {
-    const cleaned = normalizeProseMarkdown(line.replace(/\\$/, ''));
+    const {text:cleaned,hardBreak}=markdownLine(line);
     if (index > 0) {
-      const prevHard = /( {2,}|\\)$/.test(lines[index - 1] ?? '');
-      if (prevHard) nodes.push({ type: 'hardBreak' });
+      if (previousBreak) nodes.push({type:'hardBreak'});
       else if (nodes.length && cleaned) appendInlineSpace(nodes);
     }
+    previousBreak=hardBreak;
     const inline = parseInline(cleaned) ?? [];
     nodes.push(...inline);
   });
@@ -616,7 +614,7 @@ function sameMarks(a?: MdMark[], b?: MdMark[]): boolean {
   return JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 }
 
-function serializeBlock(node: MdNode, indent: number): string {
+export function serializeBlock(node: MdNode, indent: number): string {
   switch (node.type) {
     case 'heading': {
       const level = Number(node.attrs?.level ?? 1);
@@ -734,8 +732,7 @@ function serializeInlineNode(node: MdNode): string {
 }
 
 function needsBlankLine(prev: MdNode, next: MdNode): boolean {
-  const lists = new Set(['bulletList', 'orderedList', 'taskList']);
-  if (lists.has(prev.type) && lists.has(next.type)) return false;
+  if (isListType(prev.type) && isListType(next.type)) return false;
   // A single newline is parsed as a soft space, not an Enter between paragraphs.
   if (prev.type === 'paragraph' && next.type === 'paragraph') return Boolean(prev.content?.length && next.content?.length);
   if (prev.type === 'heading' && next.type === 'heading') return false;

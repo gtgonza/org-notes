@@ -1,3 +1,4 @@
+import {createEditorBuffer} from './editorBuffer';
 import {it,expect} from 'vitest';
 import {EditorState, TextSelection, type Transaction} from '@tiptap/pm/state';
 import {history, undo, redo, closeHistory} from '@tiptap/pm/history';
@@ -23,7 +24,12 @@ it('preserves data and undo boundaries through 2,000 generated editing sequences
     const random=(n:number)=>{ r=(Math.imul(1664525,r)+1013904223)>>>0; return Math.floor((r/4294967296)*n); };
     const marker=['- ','1. ','- [ ] '][seed%3];
     let state=EditorState.create({doc:parse('# Nota\n\n'+['A $a$','B','C $c$','D'].map(s=>marker+s).join('\n')),plugins:[history()]});
-    const dispatch=(tr:Transaction)=>{state=state.apply(tr);};
+    const project=createEditorBuffer();
+    const dispatch=(tr:Transaction)=>{
+      state=state.apply(tr);
+      if(tr.docChanged && project(state.doc,tr).body!==docToMarkdown(state.doc.toJSON()))
+        throw Error('incremental Markdown mismatch');
+    };
     for(let step=0;step<12;step++){
       const positions:number[]=[];
       state.doc.descendants((n,pos)=>{if(n.type.name==='paragraph')positions.push(pos+1+n.content.size);});

@@ -1,3 +1,5 @@
+import { remapFoldedLines } from '../../lib/blockIds';
+import { runCommand } from '../../lib/editorCommands';
 import { Extension, Mark, Node, mergeAttributes, InputRule } from '@tiptap/core';
 import { mathNodeView, dismissFormula } from './formula';
 import Heading from '@tiptap/extension-heading';
@@ -409,13 +411,13 @@ export function FoldExtension(getState: () => FoldPluginState, handlers: LiveEdi
               const prefs = getState();
               return { ...prefs, decorations: buildFoldDecorations(state.doc, prefs) };
             },
-            apply: (tr, value) => {
+            apply: (tr, value, previous) => {
               const prefs = tr.getMeta(foldPluginKey) as FoldPluginState | undefined;
               if (!prefs && !tr.docChanged) return value;
               if (!prefs && isInlineEdit(tr)) {
                 return { ...value, decorations: value.decorations.map(tr.mapping, tr.doc) };
               }
-              const next = prefs ?? value;
+              const next = prefs ?? {...value,folded:remapFoldedLines(previous.doc,tr.doc,value.folded)};
               return { ...next, decorations: buildFoldDecorations(tr.doc, next) };
             },
           },
@@ -426,8 +428,7 @@ export function FoldExtension(getState: () => FoldPluginState, handlers: LiveEdi
                 const target = (event.target as HTMLElement | null)?.closest('[data-action="toggle-fold"]') as HTMLElement | null;
                 if (!target) return false;
                 event.preventDefault();
-                handlers.onToggleFold(Number(target.dataset.line));
-                return true;
+                return runCommand(_view,{type:'toggleFold',line:Number(target.dataset.line)},handlers);
               },
             },
           },

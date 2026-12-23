@@ -48,5 +48,25 @@ export function externalBodyTransaction(state: EditorState, next: ProseNode): Tr
     const clamp = (pos: number) => tr.doc.resolve(Math.min(pos, tr.doc.content.size));
     tr.setSelection(TextSelection.between(clamp(state.selection.anchor), clamp(state.selection.head)));
   }
+  // A replaced range may include whole blocks that only moved. Use their
+  // stable identity rather than leaving the cursor at the replacement edge.
+  if (state.selection instanceof TextSelection) {
+    const restore = (old:typeof state.selection.$anchor, mapped:typeof state.selection.$anchor) => {
+      const id = old.parent.attrs.blockId;
+      if (!id || id===mapped.parent.attrs.blockId) return mapped;
+      let found=mapped;
+      tr.doc.descendants((node,pos)=>{
+        if (node.isTextblock && node.attrs.blockId===id) {
+          found=tr.doc.resolve(pos+1+Math.min(old.parentOffset,node.content.size));
+        }
+        return found===mapped;
+      });
+      return found;
+    };
+    const anchor=restore(state.selection.$anchor,tr.selection.$anchor);
+    const head=restore(state.selection.$head,tr.selection.$head);
+    if (anchor!==tr.selection.$anchor || head!==tr.selection.$head)
+      tr.setSelection(TextSelection.between(anchor,head));
+  }
   return tr.setMeta('preventUpdate', true).setMeta('addToHistory', false);
 }

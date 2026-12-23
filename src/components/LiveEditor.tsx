@@ -1,3 +1,6 @@
+import { BlockIdentity, identifyBlocks } from '../lib/blockIds';
+import { createEditorBuffer, type BodyEdit } from '../lib/editorBuffer';
+import type { EditorState } from '@tiptap/pm/state';
 import { formulaShortcut } from './live/formula';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
@@ -23,13 +26,13 @@ import {
   TagMark,
   WikiLinkNode,
   refreshFoldPlugin,
+  foldPluginKey,
   type LiveEditorHandlers,
 } from './live/extensions';
 
-function textBeforeCursor(editor: { state: { selection: { from: number }; doc: { textBetween: (from: number, to: number, block?: string, leaf?: string) => string } } }): string {
-  const from = editor.state.selection.from;
-  const start = Math.max(0, from - 120);
-  return editor.state.doc.textBetween(start, from, '\n', '\0');
+function textBeforeCursor({state}: {state:EditorState}) {
+  const {parent,parentOffset} = state.selection.$from;
+  return parent.textBetween(Math.max(0,parentOffset-120),parentOffset,'\n','\0');
 }
 
 export function LiveEditor(props: {
@@ -38,14 +41,17 @@ export function LiveEditor(props: {
   notes: Note[];
   sectionColors: Record<string, string>;
   folded: number[];
+  onRemapFolds: (lines:number[])=>void;
   globalFold: GlobalFold;
-  onBody: (body: string) => void;
+  blockIds?: string;
+  onBody: (edit: BodyEdit) => void;
   onToggleFold: (line: number) => void;
   onCycleFold: () => void;
   onWiki: (target: string) => void;
   onTag: (tag: string) => void;
 }) {
-  const lastEmitted = useRef(props.body);
+  const [project] = useState(createEditorBuffer);
+  const lastEmitted = useRef<{body:string;blockIds?:string}>({body:props.body,blockIds:props.blockIds});
   const applyingExternal = useRef(false);
   const foldRef = useRef({ folded: props.folded, globalFold: props.globalFold });
   const handlersRef = useRef<LiveEditorHandlers>({
@@ -81,6 +87,7 @@ export function LiveEditor(props: {
 
   const extensions = useMemo(
     () => [
+      BlockIdentity,
       StarterKit.configure({
         heading: false,
         link: { openOnClick: false },
@@ -100,7 +107,7 @@ export function LiveEditor(props: {
   );
 
   // The editor is keyed by note id. Only parse initial content once per mount.
-  const [initialDoc] = useState(() => markdownToDoc(props.body));
+  const [initialDoc] = useState(() => identifyBlocks(markdownToDoc(props.body),props.blockIds));
   const clipboard = useMemo(editorClipboard, []);
   const editor = useEditor({
     immediatelyRender: true,
@@ -160,11 +167,20 @@ export function LiveEditor(props: {
       },
       ...clipboard,
     },
-    onUpdate: ({ editor: current }) => {
+    onTransaction: ({editor:current,transaction}) => {
+      if (!transaction.docChanged || !foldRef.current.folded.length) return;
+      const lines=foldPluginKey.getState(current.state)?.folded;
+      if (lines && lines!==foldRef.current.folded &&
+          (lines.length!==foldRef.current.folded.length || lines.some((line,i)=>line!==foldRef.current.folded[i]))) {
+        foldRef.current={...foldRef.current,folded:lines};
+        props.onRemapFolds(lines);
+      }
+    },
+    onUpdate: ({ editor: current, transaction }) => {
       if (applyingExternal.current) return;
-      const { markdown } = editorSnapshot(current.state.doc);
-      lastEmitted.current = markdown;
-      props.onBody(markdown);
+      const edit = project(current.state.doc,transaction);
+      lastEmitted.current = edit;
+      props.onBody(edit);
       setWikiDismissed(false);
       setDateDismissed(false);
       setWikiIndex(0);
@@ -181,22 +197,24 @@ export function LiveEditor(props: {
   useLayoutEffect(() => {
     if (!editor) return;
     const incoming = props.body;
-    if (incoming === lastEmitted.current) return;
+    // Moving two identical items or adding an empty paragraph can change only the layout.
+    const layoutChanged = !!props.blockIds && props.blockIds !== lastEmitted.current.blockIds;
+    if (!layoutChanged && incoming === lastEmitted.current.body) return;
     const current = editorSnapshot(editor.state.doc).markdown;
-    if (!shouldApplyExternalBody({ incoming, lastEmitted: lastEmitted.current, currentEditorMarkdown: current })) {
-      lastEmitted.current = incoming === lastEmitted.current ? lastEmitted.current : current;
+    if (!layoutChanged && !shouldApplyExternalBody({ incoming, lastEmitted: lastEmitted.current.body, currentEditorMarkdown: current })) {
+      lastEmitted.current = {body:current,blockIds:props.blockIds};
       return;
     }
     applyingExternal.current = true;
     try {
-      const doc = editor.schema.nodeFromJSON(markdownToDoc(incoming));
+      const doc = editor.schema.nodeFromJSON(identifyBlocks(markdownToDoc(incoming),props.blockIds));
       const tr = externalBodyTransaction(editor.state, doc);
       if (tr) editor.view.dispatch(tr);
-      lastEmitted.current = incoming;
+      lastEmitted.current = {body:incoming,blockIds:props.blockIds};
     } finally {
       applyingExternal.current = false;
     }
-  }, [editor, props.body]);
+  }, [editor, props.body, props.blockIds]);
 
   useEffect(() => {
     if (!editor) return;

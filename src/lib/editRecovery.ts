@@ -25,7 +25,7 @@ export function recoverEdits(stored: Note[], edits: Note[], touchedDrafts: strin
     }
     const current = result[index];
     if (current.deleted || edit.created !== current.created || current.updated >= edit.updated) continue;
-    result[index] = { ...current, body: edit.body, title: edit.title, updated: edit.updated, dirty: true };
+    result[index] = { ...current, body: edit.body, blockIds:edit.blockIds, title: edit.title, updated: edit.updated, dirty: true };
   }
   return result;
 }

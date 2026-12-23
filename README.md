@@ -142,3 +142,10 @@ de ese borrador se hacen en el navegador donde se escribió.
   sustituye el inicio de sesión por una identidad ficticia. El SDK, la interfaz y la persistencia
   ejecutan sincronización bidireccional, desconexión, reconexión, conflictos y recarga sin acceder
   al proyecto de Firebase de producción.
+
+## Motor de edición
+
+- En un párrafo, título o elemento de lista de una línea, el editor comprueba la posición del bloque y reutiliza el texto anterior y posterior. Si cambia la estructura o hay dudas sobre los límites, vuelve a generar el Markdown completo. El buscador y la barra lateral reciben los cambios al pausar la escritura o antes de otra acción.
+- Los identificadores de bloques y fórmulas se guardan en `blockIds`, junto al cuerpo de la nota y sus versiones locales. Permiten seguir la selección y los pliegues al mover bloques repetidos y reconstruir párrafos vacíos. El Markdown exportado queda limpio. Al importar texto sin esos datos se asignan identificadores nuevos. En la nube se omiten los identificadores cuando el conjunto del cuerpo y los identificadores alcanza 900 000 bytes.
+- `editorCommands.ts` agrupa comandos de listas, tareas, pliegues y fórmulas. La navegación, las preferencias, las carpetas, la persistencia y la sincronización se gestionan fuera de los componentes de presentación.
+- Las pruebas comparan el guardado incremental con la conversión completa en 2.000 secuencias reproducibles. En navegador, `e2e/identity.mjs` comprueba movimientos, deshacer y rehacer, pliegues y recarga inmediata.

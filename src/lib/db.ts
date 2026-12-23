@@ -210,7 +210,7 @@ export function saveWorkspaceUpdated(updated: string): void {
 
 export type Reason = 'Fórmula en conflicto'|'Edición'|'Nube'|'Antes de sincronizar'|'Antes de restaurar'|'Organización';
 export interface Revision {
-  note: Pick<Note,'id'|'body'|'folder'|'title'|'updated'>;
+  note: Pick<Note,'id'|'body'|'folder'|'title'|'updated'|'blockIds'>;
   reason: Reason;
   time: number;
 }
@@ -228,7 +228,7 @@ function revisionRange(id: string) {
   return IDBKeyRange.bound(['revision',id],['revision',id,[]]);
 }
 
-export async function keepVersion({id,body,folder,title,updated}: Revision['note'], reason: Reason) {
+export async function keepVersion({id,body,folder,title,updated,blockIds}: Revision['note'], reason: Reason) {
   const db = active ?? await openDb();
   const tx = db.transaction(META,'readwrite');
   const store = tx.objectStore(META);
@@ -238,7 +238,7 @@ export async function keepVersion({id,body,folder,title,updated}: Revision['note
     const time = Date.now();
     if (previous && reason === 'Edición' && previous[3] === reason && time-previous[2] < 300000) return;
     if (keys.result.some(key => (key as string[])[3] === reason && (key as string[])[4] === updated)) return;
-    store.put({note:{id,body,folder,title,updated},reason,time},['revision',id,time,reason,updated]);
+    store.put({note:{id,body,folder,title,updated,blockIds},reason,time},['revision',id,time,reason,updated]);
     for (const key of keys.result.slice(0,Math.max(0,keys.result.length-49))) store.delete(key);
   };
   await txDone(tx);

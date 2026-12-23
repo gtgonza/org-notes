@@ -1,7 +1,9 @@
 export async function seedAndOpen(page, body, library = 0) {
   const BASE = process.env.ORG_NOTES_URL ?? 'http://127.0.0.1:5173/org-notes/';
   await page.goto(BASE, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(400);
+  // The app mounts its shell only after IndexedDB has finished upgrading.
+  // Opening the database earlier can create a storeless v1 on a cold launch.
+  await page.locator('.app').waitFor({state:'attached',timeout:15000});
   await page.evaluate(async ({noteBody, library}) => {
     const db = await new Promise((resolve, reject) => {
       const req = indexedDB.open('org-notes');

@@ -6,7 +6,10 @@ import type { Note } from './types';
 // projection (sidebar, backlinks, search and task counts) waits for a pause.
 export function useNoteProjection() {
   const [notes, renderNotes] = useState<Note[]>([]);
-  const notesRef = useRef(notes);
+  // A burst replaces one pending note. Build the library array only for a
+  // reader (React, save/export, navigation or sync), never once per key.
+  const [projection] = useState(()=>createProjection(notes));
+  const notesRef = projection.notesRef;
   const pending = useRef<number | null>(null);
 
   const publish = useCallback(() => {
@@ -15,13 +18,10 @@ export function useNoteProjection() {
     renderNotes(notesRef.current);
   }, []);
 
-  const setNotes = useCallback((next: Note[], typing = false) => {
+  const setNotes = useCallback((next: Note[]) => {
     notesRef.current = next;
-    if (!typing) return publish();
-    if (pending.current !== null) window.clearTimeout(pending.current);
-    // Commit this version before another input can turn it into a stale echo.
-    pending.current = window.setTimeout(() => flushSync(publish), 120);
-  }, [publish]);
+    publish();
+  }, [notesRef,publish]);
 
   useEffect(() => {
     // Publish before other controls read the note (export, duplicate, move).
@@ -42,5 +42,34 @@ export function useNoteProjection() {
     };
   }, [publish]);
 
-  return { notes, notesRef, setNotes };
+  const stageNote = useCallback((note:Note) => {
+    projection.stage(note);
+    if (pending.current !== null) window.clearTimeout(pending.current);
+    pending.current = window.setTimeout(() => flushSync(publish),120);
+  },[projection,publish]);
+
+  return { notes, notesRef, setNotes, stageNote };
+}
+
+export function createProjection(initial:Note[]) {
+  let list=initial;
+  let edit:Note|undefined;
+  const notesRef={
+    get current() {
+      if (edit) {
+        const next=edit;
+        list=list.map(n=>n.id===next.id ? next : n);
+        edit=undefined;
+      }
+      return list;
+    },
+    set current(next:Note[]) {
+      list=next;
+      edit=undefined;
+    },
+  };
+  return {notesRef,stage(next:Note){
+    if (edit && edit.id!==next.id) void notesRef.current;
+    edit=next;
+  }};
 }

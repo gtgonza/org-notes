@@ -8,7 +8,10 @@ import { parseListLine } from './lists';
 // top-level blocks with its predecessor without retaining the edit history.
 const encoded = new WeakMap<ProseNode, MarkdownBlock[]>();
 
+const snapshots = new WeakMap<ProseNode,EditorSnapshot>();
+
 export interface EditorSnapshot {
+  offsets: number[];
   markdown: string;
   starts: number[];
   blocks: MarkdownBlock[];
@@ -16,6 +19,8 @@ export interface EditorSnapshot {
 }
 
 export function editorSnapshot(doc: ProseNode): EditorSnapshot {
+  const cached = snapshots.get(doc);
+  if (cached) return cached;
   const blocks: MarkdownBlock[] = [];
   const indices: number[] = [];
   doc.forEach(node => {
@@ -28,7 +33,10 @@ export function editorSnapshot(doc: ProseNode): EditorSnapshot {
     blocks.push(...chunks);
   });
   const starts: number[] = [];
-  return { markdown: joinMarkdownBlocks(blocks, starts), starts, blocks, indices };
+  const offsets:number[] = [];
+  const snapshot = { markdown: joinMarkdownBlocks(blocks, starts, offsets), starts, blocks, indices, offsets };
+  snapshots.set(doc,snapshot);
+  return snapshot;
 }
 
 // Never search the note for matching display text. Equal labels, hard breaks,
@@ -56,7 +64,7 @@ export function blockLines(doc: ProseNode, snapshot: EditorSnapshot): Map<number
 
 // Mapping existing decorations is safe for ordinary inline typing. A split,
 // empty paragraph, newline, or node/attribute change needs a new line index.
-export function isInlineEdit(tr: Transaction): boolean {
+export function isInlineEdit(tr: Transaction): tr is Transaction & { steps: [ReplaceStep] } {
   if (tr.steps.length !== 1) return false;
   const step = tr.steps[0];
   if (!(step instanceof ReplaceStep) || step.slice.openStart || step.slice.openEnd) return false;

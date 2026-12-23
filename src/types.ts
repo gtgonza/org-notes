@@ -7,6 +7,7 @@ export type GlobalFold = 'overview' | 'contents' | 'all';
 export type Theme = 'light' | 'dark';
 
 export interface Note {
+  blockIds?: string;
   id: string;
   slug: string;
   title: string;

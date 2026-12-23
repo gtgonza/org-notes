@@ -1,5 +1,5 @@
 import { Slice } from '@tiptap/pm/model';
-import { closeHistory } from '@tiptap/pm/history';
+import { runCommand } from './editorCommands';
 import type { EditorProps } from '@tiptap/pm/view';
 import { docToMarkdown, markdownHasMath, markdownToDoc } from './liveMarkdown';
 import { looksLikeMarkdown, normalizePastedHTML, normalizePastedText } from './whitespace';
@@ -82,9 +82,7 @@ export function editorClipboard(): EditorProps {
       }
       // Content was already parsed (or explicitly requested as plain text).
       // Running Tiptap's Markdown paste rules again would reinterpret literals.
-      view.dispatch(closeHistory(tr).setMeta('paste',true).scrollIntoView());
-      view.dispatch(closeHistory(view.state.tr));
-      return true;
+      return runCommand(view,{type:'commit',transaction:tr.setMeta('paste',true).scrollIntoView()});
     },
   };
 }

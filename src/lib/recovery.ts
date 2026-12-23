@@ -81,7 +81,8 @@ export async function decodeBackup(raw: string): Promise<Library> {
 export function restoreLibrary(current: Library, saved: Library, stamp = new Date().toISOString()): Library {
   const ids = new Set(saved.notes.map(n=>n.id));
   const paths = new Set(saved.folders.map(f=>f.path));
-  const notes = saved.notes.map(({id,title,body,folder,slug,created,deleted}):Note=>({
+  const notes = saved.notes.map(({id,title,body,folder,slug,created,deleted,blockIds}):Note=>({
+    ...(typeof blockIds==="string" ? {blockIds} : {}),
     id,title,body,folder,slug,created,deleted,updated:stamp,dirty:true,githubSha:null,
     lastSyncedBody:null,lastSyncedTitle:null,lastSyncedUpdated:null,lastSyncedPath:null,
   }));

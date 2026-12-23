@@ -3,6 +3,7 @@ import { emptyMetadata } from './orgNotesMeta';
 import { normalizeFolder } from './paths';
 
 export interface CloudNote {
+  blockIds?: string;
   id: string;
   slug: string;
   title: string;
@@ -69,7 +70,12 @@ export function folderPathFromDoc(id: string, path?: string): string {
 }
 
 export function noteToCloud(note: Note): CloudNote {
+  // Leave room for Firestore metadata. Only encode large multilingual bodies.
+  const available=900000-(note.blockIds?.length ?? 0);
+  const includeIds=note.blockIds && (note.body.length*3 < available ||
+    (note.body.length < available && new TextEncoder().encode(note.body).length < available));
   return {
+    ...(includeIds ? {blockIds:note.blockIds} : {}),
     id: note.id,
     slug: note.slug,
     title: note.title,
@@ -101,6 +107,7 @@ export function workspaceToCloud(metadata: OrgNotesMetadata): CloudWorkspace {
 
 export function cloudToNote(cloud: CloudNote, local?: Note): Note {
   return {
+    ...(cloud.blockIds ? {blockIds:cloud.blockIds} : local?.body===cloud.body && local.blockIds ? {blockIds:local.blockIds} : {}),
     id: cloud.id,
     slug: cloud.slug || local?.slug || cloud.id,
     title: cloud.title,
@@ -134,6 +141,7 @@ export function parseCloudNote(id: string, data: Record<string, unknown> | undef
   const noteId = typeof data.id === 'string' && data.id.trim() ? data.id : id;
   if (!noteId) return null;
   return {
+    ...(typeof data.blockIds==='string' ? {blockIds:data.blockIds} : {}),
     id: noteId,
     slug: typeof data.slug === 'string' ? data.slug : noteId,
     title: typeof data.title === 'string' ? data.title : '',

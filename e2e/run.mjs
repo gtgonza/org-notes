@@ -8,6 +8,7 @@ try {
   await import('./list-keyboard.mjs');
   await import('./drafts-and-capture.mjs');
   await import('./session.mjs');
+  await import('./identity.mjs');
   await import('./writing.mjs');
   await import('./touch.mjs');
   await import('./recovery.mjs');
