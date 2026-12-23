@@ -1,3 +1,4 @@
+import { loadFolds, saveFolds } from './lib/foldCheckpoint';
 import { NoteView } from './components/NoteView';
 import { SwitcherModal, FolderModal } from './components/LibraryDialogs';
 import { SettingsModal } from './components/SettingsModal';
@@ -165,7 +166,7 @@ export default function App() {
       }
       storedFolders = ensureFoldersFromNotes(storedFolders, stored);
       await saveFolders(storedFolders);
-      const savedFolds = (await getMeta<Record<string, number[]>>('folds')) ?? {};
+      const savedFolds = await loadFolds();
       const draftState = loadDraftState();
       const leftover = [
         ...draftsToDiscard(stored, draftState),
@@ -433,7 +434,7 @@ export default function App() {
         persistDictionary({words:next.words,updated:nowIso()});
         bumpWorkspaceMetadata();
         setFolds({});
-        void setMeta('folds',{}).catch(reportStorageError);
+        void saveFolds({}).catch(reportStorageError);
         go({kind:'home'});
       } else {
         saveDraftState(forgetDraft(loadDraftState(),saved.id));
@@ -632,7 +633,7 @@ export default function App() {
             onRemapFolds={lines=>{
               const next={...folds,[current.id]:lines};
               setFolds(next);
-              void setMeta('folds',next);
+              void saveFolds(next).catch(reportStorageError);
             }}
             globalFold={globalFold}
             backlinks={backlinks.get(current.id) ?? []}
@@ -663,7 +664,7 @@ export default function App() {
               const next = { ...folds, [current.id]: toggleFoldedLine(folds[current.id] ?? [], line) };
               setFolds(next);
               setGlobalFold('all');
-              void setMeta('folds', next);
+              void saveFolds(next).catch(reportStorageError);
             }}
             onCycleFold={() => setGlobalFold((level) => nextGlobalFold(level))}
             onWiki={(target) => void openOrCreate(target)}
