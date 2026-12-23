@@ -228,7 +228,7 @@ button {
   align-items: center;
 }
 
-.search-wrap svg {
+.search-wrap > svg {
   position: absolute;
   left: 0.72rem;
   color: var(--muted);
@@ -2892,3 +2892,28 @@ html.dark .quiet-filter-trigger::after,
 .recovery pre span { display: block; }
 .recovery .removed { color: var(--danger); background: color-mix(in srgb,var(--danger) 10%,transparent); }
 .recovery .added { color: var(--ok); background: color-mix(in srgb,var(--ok) 10%,transparent); }
+
+.search-wrap:has(.clear-filter) .search { padding-right: 2.25rem; }
+.clear-filter { position: absolute; right: .35rem; display: grid; place-items: center; padding: .4rem; color: var(--muted); }
+.search-tools:empty { display: none; }
+.note-search {
+  display: flex;
+  align-items: center;
+  gap: .1rem;
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  padding: .1rem .15rem .1rem .65rem;
+  font-size: .85rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.note-search span { margin-right: .2rem; }
+.note-search button:first-of-type svg { transform: rotate(180deg); }
+.note-search button:disabled { opacity: .35; cursor: default; }
+.live-editor .note-hit { background-color: #ffed87; color: #28200a; border-radius: 2px; }
+.live-editor .current-hit { background-color: #ffd038; box-shadow: 0 0 0 1px #b07b0b; }
+@media (max-width: 520px) {
+  .toolbar:has(.note-search) > .text-btn { display: none; }
+  .toolbar:has(.note-search) { justify-content: space-between; }
+}

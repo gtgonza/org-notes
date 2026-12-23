@@ -1,3 +1,4 @@
+import { HighlightSearch, NoteSearch, type SearchProps } from './NoteSearch';
 import { BlockIdentity, identifyBlocks } from '../lib/blockIds';
 import { createEditorBuffer, type BodyEdit } from '../lib/editorBuffer';
 import type { EditorState } from '@tiptap/pm/state';
@@ -35,7 +36,8 @@ function textBeforeCursor({state}: {state:EditorState}) {
   return parent.textBetween(Math.max(0,parentOffset-120),parentOffset,'\n','\0');
 }
 
-export function LiveEditor(props: {
+export function LiveEditor(props: SearchProps & {
+  toolbar:HTMLElement|null;
   body: string;
   onFormulaConflict: (body: string) => void;
   notes: Note[];
@@ -88,6 +90,7 @@ export function LiveEditor(props: {
   const extensions = useMemo(
     () => [
       BlockIdentity,
+      HighlightSearch,
       StarterKit.configure({
         heading: false,
         link: { openOnClick: false },
@@ -306,6 +309,9 @@ export function LiveEditor(props: {
 
   return (
     <div className="live-editor-wrap">
+      {editor && props.searchText && <NoteSearch editor={editor} toolbar={props.toolbar} searchClose={props.searchClose}
+        searchText={props.searchText} searchRequest={props.searchRequest}
+        onClearSearch={props.onClearSearch} onRevealSearch={props.onRevealSearch} />}
       <EditorContent editor={editor} />
       {wikiOpen && (
         <div className="suggest suggest-pop" role="listbox" aria-label="Notas" style={{ top: popover.top, left: popover.left }}>

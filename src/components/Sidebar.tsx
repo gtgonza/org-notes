@@ -55,6 +55,7 @@ export interface SidebarProps {
   syncStatus: SyncStatus;
   syncMessage: string;
   onQuery: (value: string) => void;
+  onClearQuery: () => void;
   onOpenNote: (note: Note) => void;
   onSelectFolder: (folder: string) => void;
   onCreateNote: (folder?: string) => void;
@@ -159,7 +160,9 @@ function SidebarExpanded(props: SidebarProps) {
           title="Buscar en notas, encabezados, etiquetas y secciones"
           value={props.query}
           onChange={(e) => props.onQuery(e.target.value)}
+          onKeyDown={e=>{if(!props.currentId && e.key==='Escape') props.onClearQuery();}}
         />
+        {props.query && <button className="clear-filter" aria-label="Limpiar búsqueda" onClick={props.onClearQuery}><IconClose size={16}/></button>}
       </div>
 
       <div className="action-stack">

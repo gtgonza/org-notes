@@ -55,6 +55,9 @@ export default function App() {
   const {settings,setSettings,settingsRef,dictionary,setDictionary,dictionaryRef} = usePreferences();
   const [route, setRoute] = useState<Route>(parseRoute);
   const [query, setQuery] = useState('');
+  const [searchRequest,requestSearch]=useState(0);
+  const searchClose=useRef<(()=>void)|null>(null);
+  const clearSearch=useCallback(()=>setQuery(''),[]);
   const [tag, setTag] = useState<string | null>(null);
   const [folds, setFolds] = useState<Record<string, number[]>>({});
   const [globalFold, setGlobalFold] = useState<GlobalFold>('all');
@@ -90,6 +93,12 @@ export default function App() {
   }, [notes, route]);
   openNoteRef.current = route.kind === 'note' && current ? rememberOpenNote(openNoteRef.current, current) : null;
   currentIdRef.current = current?.id ?? null;
+  const revealSearch=useCallback((lines:number[])=>{
+    const id=currentIdRef.current;
+    if(!id) return;
+    setGlobalFold('all');
+    setFolds(previous=>({...previous,[id]:lines}));
+  },[]);
 
   useEffect(() => {
     if (route.kind !== 'note' || !current) return;
@@ -467,7 +476,13 @@ export default function App() {
         syncStatus={syncStatus}
         syncMessage={syncMessage}
         onQuery={setQuery}
-        onOpenNote={openNote}
+        onClearQuery={()=>{
+          if(searchClose.current) {
+            searchClose.current();
+            setDrawerOpen(false);
+          } else clearSearch();
+        }}
+        onOpenNote={note=>{if(query.trim() && note.id===current?.id) requestSearch(n=>n+1); openNote(note);}}
         sectionColors={settings.sectionColors}
         pinnedNotes={settings.pinnedNotes}
         pinnedFolders={settings.pinnedFolders}
@@ -604,6 +619,11 @@ export default function App() {
           />
         ) : current ? (
           <NoteView
+            searchClose={searchClose}
+            searchText={query.trim()}
+            searchRequest={searchRequest}
+            onClearSearch={clearSearch}
+            onRevealSearch={revealSearch}
             note={current}
             notes={notes}
             theme={settings.theme}

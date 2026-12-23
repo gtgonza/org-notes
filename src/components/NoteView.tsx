@@ -1,3 +1,4 @@
+import type { SearchProps } from './NoteSearch';
 import type { BodyEdit } from '../lib/editorBuffer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GlobalFold, Note, Theme } from '../types';
@@ -9,7 +10,7 @@ import { SpellcheckPanel } from './SpellcheckPanel';
 import { TutorialModal } from './TutorialModal';
 import { IconChevron, IconMenu, IconMore } from './Icons';
 
-export function NoteView(props: {
+export function NoteView(props: SearchProps & {
   note: Note;
   notes: Note[];
   folders: string[];
@@ -39,6 +40,7 @@ export function NoteView(props: {
   onDelete: () => void;
 }) {
   const { note } = props;
+  const [toolbar,setToolbar]=useState<HTMLDivElement|null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [spellcheckOpen, setSpellcheckOpen] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
@@ -91,6 +93,7 @@ export function NoteView(props: {
           />
         </div>
         <div className="toolbar">
+          <div ref={setToolbar} className="search-tools" />
           <button className="text-btn" onClick={props.onCycleFold} title={props.globalFold === 'all' && props.folded.length === 0 ? 'Contraer todo' : 'Cambiar plegado'}>
             {foldStatusLabel(props.globalFold, props.folded.length)}
           </button>
@@ -133,6 +136,12 @@ export function NoteView(props: {
       <div className="workspace">
         <section className="pane">
           <LiveEditor
+            toolbar={toolbar}
+            searchClose={props.searchClose}
+            searchText={props.searchText}
+            searchRequest={props.searchRequest}
+            onClearSearch={props.onClearSearch}
+            onRevealSearch={props.onRevealSearch}
             key={note.id}
             body={note.body}
             blockIds={note.blockIds}
