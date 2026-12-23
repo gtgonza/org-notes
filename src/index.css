@@ -2592,30 +2592,6 @@ html.dark .quiet-filter-trigger::after,
   cursor: pointer;
 }
 
-.live-editor .math-source {
-  font-family: var(--mono);
-  font-size: 0.92em;
-  border: 1px solid var(--hairline);
-  background: var(--card);
-  border-radius: 6px;
-  padding: 0.1rem 0.35rem;
-  min-width: 8rem;
-  max-width: 100%;
-  color: inherit;
-  text-align: left;
-}
-
-.live-editor textarea.math-source {
-  width: 100%;
-  resize: vertical;
-  line-height: 1.5;
-}
-
-.live-editor .math-source:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
 .live-editor .math-display .katex-display,
 .live-editor .katex-display {
   text-align: center;
@@ -2842,3 +2818,48 @@ html.dark .quiet-filter-trigger::after,
   font-family: var(--mono);
   letter-spacing: 0;
 }
+
+/* Transient LaTeX editing surface, outside the contenteditable document. */
+.formula-panel {
+  position: fixed;
+  z-index: 120;
+  width: min(27rem, calc(100vw - 16px));
+  max-height: min(55vh, 32rem);
+  overflow: auto;
+  padding: .7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--menu-shadow);
+  background: var(--card);
+  color: var(--ink);
+}
+.formula-panel .math-source {
+  display: block;
+  width: 100%;
+  min-height: 2rem;
+  resize: vertical;
+  border: 1px solid var(--accent);
+  outline: none;
+  padding: .4rem .5rem;
+  color: inherit;
+  background: var(--paper);
+  font: .95rem/1.5 var(--mono);
+  border-radius: 6px;
+}
+.formula-preview {
+  overflow: auto;
+  text-align: center;
+  padding: .65rem .2rem;
+  font-size: 1rem;
+}
+.formula-preview .katex-display { margin: 0; }
+.formula-options { display:flex; gap: .15rem; flex-wrap:wrap; }
+.formula-options button {
+  margin-top: .3rem;
+  padding: .2rem .4rem;
+  border-radius: 4px;
+  font: .85rem var(--mono);
+  color: inherit;
+}
+.formula-options button.active, .formula-options button:hover { background: var(--active); }
+.formula-panel small { color:var(--muted); font: .75rem var(--sans); white-space:pre-wrap; }

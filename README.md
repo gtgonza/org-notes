@@ -64,6 +64,15 @@ También puedes exportar una nota en `.md` o todas en un `.zip`. El `.zip` conse
 - El menú `...` incluye Ortografía, Exportar y el tamaño de texto
 
 En el escritorio, la barra lateral se puede contraer a una columna estrecha de iconos. Las notas se agrupan en secciones, al estilo de un cuaderno: eliges una sección y ves sus páginas.
+
+## Escritura y fórmulas
+
+- Usa `Ctrl+M` (o `Cmd+M`) para insertar una fórmula en línea o convertir texto seleccionado. Añade `Shift` para crear una ecuación de bloque desde un párrafo de primer nivel.
+- Haz clic en una fórmula o usa `F2` junto a ella. Escribe `\fr` o `\matrix` y pulsa `Tab` para completar. Las flechas arriba y abajo eligen sugerencias. Usa `Tab` y `Shift+Tab` para recorrer argumentos.
+- `Enter` confirma, `Esc` cancela y `Shift+Enter` crea una línea dentro de una ecuación de bloque. Al salir con las flechas en los extremos se confirma la edición.
+- Dentro del editor de fórmulas, `Alt+Shift+1` guarda el fragmento seleccionado o la fórmula completa en este navegador. `Alt+1` lo inserta. Hay nueve posiciones, del 1 al 9. Guarda una fórmula vacía para quitar un atajo.
+- Pega con `Ctrl+Shift+V` para omitir el formato de origen. Los datos tabulados de varias filas pegados normalmente quedan en un bloque de código que conserva las columnas y las celdas vacías.
+
 ## Pruebas del editor
 
 Con las dependencias instaladas mediante `npm ci`, ejecuta `npm test` y luego `npm run test:e2e`.
@@ -73,6 +82,10 @@ La segunda orden compila la aplicación y levanta temporalmente una copia local.
 Las pruebas crean notas ficticias en perfiles temporales del navegador. Cubren listas anidadas,
 selección, ecuaciones, plegado, sugerencias, deshacer y rehacer, pegado, exportación y recarga.
 También simulan una sesión con 40 párrafos y una biblioteca de 10.000 notas.
+La prueba prolongada ejecuta 120 rondas de edición y adelanta el reloj del navegador un minuto por ronda.
+Comprueba el orden y el contenido tras recargar. No mide dos horas de uso en tiempo real.
+Para probar escritura, fórmulas y pegado en tres motores, instala también Firefox y WebKit
+con `npx playwright install firefox webkit` y define `WRITING_ENGINES=chromium,firefox,webkit`.
 El ensayo de escritura compara el tiempo total de ingresar 80 caracteres en notas de 20 y 1.000
 párrafos. Las muestras individuales miden desde el evento de teclado hasta la tarea programada tras
 la entrada. Incluyen esperas del navegador y no miden el instante en que la pantalla termina de dibujar.

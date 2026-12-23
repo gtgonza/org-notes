@@ -1,3 +1,4 @@
+import { formulaShortcut } from './live/formula';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
@@ -10,7 +11,7 @@ import { externalBodyTransaction, shouldApplyExternalBody } from '../lib/editorS
 import { editorKey } from '../lib/editorKey';
 import { markdownToDoc, type MdNode } from '../lib/liveMarkdown';
 import { editorSnapshot } from '../lib/editorSnapshot';
-import { looksLikeMarkdown, normalizePastedHTML, normalizePastedText } from '../lib/whitespace';
+import { editorClipboard } from '../lib/editorPaste';
 import { sectionColor, sectionLabel } from '../lib/folderUi';
 import { suggestNotes, wikilinkQueryAt } from '../lib/wikilinks';
 import {
@@ -99,6 +100,7 @@ export function LiveEditor(props: {
 
   // The editor is keyed by note id. Only parse initial content once per mount.
   const [initialDoc] = useState(() => markdownToDoc(props.body));
+  const clipboard = useMemo(editorClipboard, []);
   const editor = useEditor({
     immediatelyRender: true,
     extensions,
@@ -153,30 +155,9 @@ export function LiveEditor(props: {
           setPickingDate(false);
           return true;
         }
-        return editorKey(view, event, props);
+        return formulaShortcut(view, event) || editorKey(view, event, props);
       },
-      transformPastedText: (text, _plain, view) => {
-        const inCode = Boolean(view.state.selection.$from.parent.type.spec.code);
-        return normalizePastedText(text, { inCode });
-      },
-      transformPastedHTML: (html, view) => {
-        const inCode = Boolean(view.state.selection.$from.parent.type.spec.code);
-        return inCode ? html : normalizePastedHTML(html);
-      },
-      handlePaste: (_view, event) => {
-        const raw = event.clipboardData?.getData('text/plain') ?? '';
-        const current = editor;
-        const inCode = Boolean(current?.state.selection.$from.parent.type.spec.code);
-        const text = normalizePastedText(raw, { inCode });
-        if (current && !current.state.selection.empty && /^https?:\/\/\S+$/i.test(text.trim())) {
-          current.chain().focus().extendMarkRange('link').setLink({ href: text.trim() }).run();
-          return true;
-        }
-        if (inCode || !looksLikeMarkdown(text)) return false;
-        const parsed = markdownToDoc(text);
-        editor?.commands.insertContent(parsed.content ?? []);
-        return true;
-      },
+      ...clipboard,
     },
     onUpdate: ({ editor: current }) => {
       if (applyingExternal.current) return;

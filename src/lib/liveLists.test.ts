@@ -5,7 +5,7 @@ import { history, undo } from '@tiptap/pm/history';
 import { splitListItem } from '@tiptap/pm/schema-list';
 import { describe, expect, it } from 'vitest';
 import { foldTargets, markdownLineAtDocPos } from './liveFold';
-import { enterListItem, moveListItems } from './liveLists';
+import { enterListItem, joinListForward, moveListItems } from './liveLists';
 import { docToMarkdown, markdownToDoc, roundTripMarkdown } from './liveMarkdown';
 import {
   indentListItems,
@@ -268,5 +268,33 @@ describe('selection safety across structural edits', () => {
     const next = apply(state, enterListItem).state;
     expect(next.selection.empty).toBe(true);
     expect(markdownOf(next.apply(next.tr.insertText('X')))).toBe('- A\n- [ ] X\n- B\n');
+  });
+});
+
+describe('selection and forward deletion', () => {
+  it.each([true,false])('excludes a column-zero endpoint and retains direction (%s)', backwards => {
+    const body = '- A\n- B\n- C\n- D\n';
+    let state = stateFromMarkdown(body,'B',true);
+    const from = state.selection.from;
+    const to = stateFromMarkdown(body,'D',true).selection.from;
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc,backwards?to:from,backwards?from:to)));
+    const nested = apply(state,indentListItems).state;
+    expect(markdownOf(nested)).toBe('- A\n  - B\n  - C\n- D\n');
+    expect(nested.selection.anchor > nested.selection.head).toBe(backwards);
+    expect(nested.doc.textBetween(nested.selection.from,nested.selection.to)).toBe('BC');
+    expect(markdownOf(apply(nested,outdentListItems).state)).toBe(body);
+    const moved = apply(state,(s,d)=>moveListItems(s,d,1)).state;
+    expect(markdownOf(moved)).toBe('- A\n- D\n- B\n- C\n');
+    expect(moved.doc.textBetween(moved.selection.from,moved.selection.to)).toBe('BC');
+  });
+
+  it.each(['- ', '1. ', '- [ ] '])('joins adjacent %s items and keeps children and undo', marker => {
+    const body = marker+'A\n'+marker+'B\n  - Hijo\n'+marker+'C\n';
+    const state = stateFromMarkdown(body,'A');
+    const next = apply(state,(s,d)=>joinListForward(s,d!)).state;
+    expect(next.doc.textContent).toBe('ABHijoC');
+    expect(next.selection.empty).toBe(true);
+    expect(next.apply(next.tr.insertText('!')).doc.textContent).toBe('A!BHijoC');
+    expect(apply(next,undo).state.doc.eq(state.doc)).toBe(true);
   });
 });

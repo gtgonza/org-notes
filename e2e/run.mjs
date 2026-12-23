@@ -8,6 +8,8 @@ try {
   await import('./list-keyboard.mjs');
   await import('./drafts-and-capture.mjs');
   await import('./session.mjs');
+  await import('./writing.mjs');
+  await import('./endurance.mjs');
   await import('./typing.mjs');
 } finally {
   server?.httpServer.close();

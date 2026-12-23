@@ -58,6 +58,10 @@ export function TutorialModal(props: { onClose: () => void }) {
           <ul>
             <li><code>$fórmula$</code> en línea y <code>$$fórmula$$</code> en un párrafo propio para crear un bloque.</li>
             <li>Haz clic en una fórmula para editarla. <kbd>Enter</kbd> confirma, <kbd>Esc</kbd> cancela y <kbd>Shift + Enter</kbd> agrega una línea en un bloque.</li>
+            <li><kbd>Ctrl/Cmd + M</kbd> inserta una fórmula o convierte el texto seleccionado. Añade <kbd>Shift</kbd> para crear un bloque en un párrafo.</li>
+            <li><kbd>F2</kbd> edita la fórmula junto al cursor. Usa las flechas en los extremos para salir por ese lado.</li>
+            <li>Dentro de una fórmula, <kbd>Alt+Shift+1…9</kbd> guarda la selección o la fórmula en este navegador. <kbd>Alt+1…9</kbd> la inserta. Guarda el campo vacío para borrar el atajo.</li>
+            <li>Escribe <code>{'\\frac'}</code> o <code>{'\\matrix'}</code> y pulsa <kbd>Tab</kbd>. Con <kbd>Tab</kbd> y <kbd>Shift + Tab</kbd> recorres los argumentos.</li>
             <li>Los montos como <code>US$ 1.800</code> no se rompen.</li>
           </ul>
         </section>

@@ -487,6 +487,11 @@ function consumeInlineToken(
 ): number {
   const slice = text.slice(cursor, limit);
 
+  if (slice.startsWith('\\*')) {
+    pushText('*');
+    return cursor + 2;
+  }
+
   if (slice.startsWith('`')) {
     const close = slice.indexOf('`', 1);
     if (close > 1) {
@@ -570,6 +575,7 @@ function consumeInlineToken(
       ch === '`' ||
       ch === '[' ||
       ch === '*' ||
+      (ch === '\\' && text[cursor + next + 1] === '*') ||
       ch === '~' ||
       (ch === '#' && (cursor + next === 0 || /[\s([{"']/.test(text[cursor + next - 1] ?? ''))) ||
       (ch === '@' && (cursor + next === 0 || /\s/.test(text[cursor + next - 1] ?? '')))
@@ -692,7 +698,7 @@ function serializeInline(content?: MdNode[]): string {
     if (node.type === 'inlineMath') {
       const prev = content[index - 1];
       const next = content[index + 1];
-      if (prev?.type === 'inlineMath' || next?.type === 'inlineMath' ||
+      if (String(node.attrs?.latex ?? '').includes('$') || prev?.type === 'inlineMath' || next?.type === 'inlineMath' ||
           /[\p{L}\p{N}$]$/u.test(prev?.text ?? '') || /^[\d$]/.test(next?.text ?? '')) {
         return '\\(' + String(node.attrs?.latex ?? '') + '\\)';
       }
@@ -718,6 +724,7 @@ function serializeInlineNode(node: MdNode): string {
   const code = marks.some((mark) => mark.type === 'code');
   if (code) return `\`${text}\``;
   text = normalizeUnicodeSpaces(text).replace(/[ \t]{2,}/g, ' ');
+  if (!marks.length && /\*.+\*/.test(text)) text = text.replaceAll('*','\\*');
   const link = marks.find((mark) => mark.type === 'link');
   if (marks.some((mark) => mark.type === 'italic')) text = `*${text}*`;
   if (marks.some((mark) => mark.type === 'bold')) text = `**${text}**`;

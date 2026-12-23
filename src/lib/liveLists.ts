@@ -44,7 +44,8 @@ export function selectedListItems(state: EditorState): ListItemRef[] {
     const list = $from.node(d);
     if (!isListNode(list)) continue;
     const first = $from.index(d);
-    const last = $to.index(d);
+    const boundary = $to.depth === d + 2 && $to.parentOffset === 0 && $to.index(d + 1) === 0;
+    const last = $to.index(d) - (boundary && $to.index(d) > first ? 1 : 0);
     const result: ListItemRef[] = [];
     list.forEach((node, offset, index) => {
       if (index >= first && index <= last) result.push({ node, pos: $from.start(d) + offset });
@@ -58,6 +59,22 @@ export function selectedListItems(state: EditorState): ListItemRef[] {
     return false;
   });
   return found;
+}
+
+// Delete joins only adjacent siblings. Keep child lists on the joined item
+// and never move a following sibling's text ahead of an existing subtree.
+export function joinListForward(state: EditorState, dispatch: (tr: Transaction) => void): boolean {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.depth < 3 || !$from.parent.isTextblock || $from.parentOffset !== $from.parent.content.size) return false;
+  const item = $from.node(-1);
+  if (!isListItemNode(item) || item.childCount !== 1 || !isListNode($from.node(-2))) return false;
+  const next = state.doc.resolve($from.after(-1)).nodeAfter;
+  if (!next || next.type !== item.type || !next.firstChild?.isTextblock) return false;
+  const label = $from.parent.copy($from.parent.content.append(next.firstChild.content));
+  const combined = item.copy(Fragment.from(label).append(next.content.cut(next.firstChild.nodeSize)));
+  const tr = state.tr.replaceWith($from.before(-1), $from.after(-1) + next.nodeSize, combined);
+  dispatch(closeHistory(tr).setSelection(TextSelection.create(tr.doc, $from.pos)).scrollIntoView());
+  return true;
 }
 
 export function enterListItem(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
@@ -93,7 +110,7 @@ export function indentListItems(state: EditorState, dispatch?: (tr: Transaction)
   for (let i = jobs.length - 1; i >= 0; i -= 1) {
     tr = sinkGroup(tr, jobs[i].group, jobs[i].target);
   }
-  dispatch(closeHistory(tr).setSelection(restoreMovedSelection(state, tr)).scrollIntoView());
+  dispatch(closeHistory(tr).setSelection(restoreMovedSelection(state, tr, groups)).scrollIntoView());
   return true;
 }
 
@@ -107,7 +124,7 @@ export function outdentListItems(state: EditorState, dispatch?: (tr: Transaction
   for (let i = groups.length - 1; i >= 0; i -= 1) {
     tr = liftGroup(tr, groups[i]);
   }
-  dispatch(closeHistory(tr).setSelection(restoreMovedSelection(state, tr)).scrollIntoView());
+  dispatch(closeHistory(tr).setSelection(restoreMovedSelection(state, tr, groups)).scrollIntoView());
   return true;
 }
 
@@ -157,7 +174,10 @@ export function moveListItems(
   for (let i = 0; i < newIndex; i += 1) newFirst += children[i].nodeSize;
   const delta = newFirst - group[0].pos;
   const { anchor, head } = state.selection;
-  tr = closeHistory(tr).setSelection(TextSelection.between(tr.doc.resolve(anchor + delta), tr.doc.resolve(head + delta))).scrollIntoView();
+  const last = group[group.length - 1];
+  const end = last.pos + last.node.nodeSize;
+  const relocate = (pos: number) => tr.doc.resolve(Math.min(pos, end - 1) + delta);
+  tr = closeHistory(tr).setSelection(TextSelection.between(relocate(anchor), relocate(head), -1)).scrollIntoView();
   dispatch(tr);
   return true;
 }
@@ -358,8 +378,16 @@ function liftOutOfTopLevelList(
 
 // delete + insert loses positions inside the deleted range. The immutable
 // textblocks survive both reparenting and unwrapping, even for identical text.
-function restoreMovedSelection(state: EditorState, tr: Transaction) {
-  const { $anchor, $head } = state.selection;
+function restoreMovedSelection(state: EditorState, tr: Transaction, groups: ListItemRef[][]) {
+  let { $anchor, $head } = state.selection;
+  // A range ending at column zero of the next item should not leave an
+  // endpoint outside the moved group. Otherwise repeating Tab moves its parent.
+  const last = groups.at(-1)?.at(-1);
+  if (last && state.selection.to > last.pos + last.node.nodeSize && state.selection.$to.parentOffset === 0) {
+    const end = TextSelection.findFrom(state.doc.resolve(last.pos + last.node.nodeSize), -1, true);
+    if (end && $anchor.pos > $head.pos) $anchor = end.$from;
+    else if (end) $head = end.$from;
+  }
   let anchor: number | undefined;
   let head: number | undefined;
   tr.doc.descendants((node, pos) => {
