@@ -208,7 +208,7 @@ export function saveWorkspaceUpdated(updated: string): void {
   }
 }
 
-export type Reason = 'Edición'|'Nube'|'Antes de sincronizar'|'Antes de restaurar'|'Organización';
+export type Reason = 'Fórmula en conflicto'|'Edición'|'Nube'|'Antes de sincronizar'|'Antes de restaurar'|'Organización';
 export interface Revision {
   note: Pick<Note,'id'|'body'|'folder'|'title'|'updated'>;
   reason: Reason;

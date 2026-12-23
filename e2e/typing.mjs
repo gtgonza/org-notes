@@ -40,6 +40,11 @@ try {
     const quantile = p => Math.round(samples[Math.floor(p*samples.length)] * 10)/10;
     console.log(JSON.stringify({paragraphs: count, interval, keys:text.length, ms, samples:samples.length, median:quantile(.5),p95:quantile(.95)}));
     assert.equal(samples.length, text.length);
+    // Catch stalls without assuming the same processor on every CI runner.
+    if (!interval) {
+      assert(ms < (count < 100 ? 4000 : 12000), 'typing burst stalled');
+      assert(quantile(.95) < 500, 'slow keyboard-to-task latency');
+    }
     assert.equal((await end.textContent()).replaceAll('\u00a0',' '), 'Escritura inicio'+text);
     assert.deepEqual(failures, []);
     await page.close();

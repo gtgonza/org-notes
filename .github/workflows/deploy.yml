@@ -32,9 +32,23 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
       - name: Test
-        run: npm test
+        run: npm run test:coverage
       - name: Build
         run: npm run build
+      - name: Install browser engines
+        run: npx playwright install --with-deps chromium firefox webkit
+      - name: Editor, recovery, touch and performance
+        env:
+          WRITING_ENGINES: chromium,firefox,webkit
+        run: node e2e/run.mjs
+        timeout-minutes: 12
+      - name: Sync two isolated clients with the Firestore emulator
+        env:
+          FIRESTORE_JAR: ${{ runner.temp }}/firestore.jar
+        run: |
+          curl -fsSL --retry 3 https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.19.8.jar -o "$FIRESTORE_JAR"
+          npm run test:sync
+        timeout-minutes: 5
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

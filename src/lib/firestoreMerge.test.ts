@@ -210,3 +210,14 @@ describe('firestore merge and migration', () => {
     expect(merged.note?.deleted).toBe(true);
   });
 });
+
+it('consumes dirty and excluded IDs once when merging 10,000 notes',()=>{
+  const local=Array.from({length:10000},(_,i)=>note({id:String(i),title:'A',body:'local'}));
+  const remote=local.map(n=>cloud({id:n.id,updated:'2027-01-01',body:'remote'}));
+  const ids=local.map(n=>n.id);
+  const merged=mergeWorkspaceState(local,remote,[],[],metadata(),null,{
+    dirtyNoteIds:ids.values(),skipNoteIds:ids.slice(-2).values(),
+  });
+  expect(merged.noteUploads).toHaveLength(9998);
+  expect(merged.notes.every(n=>n.body==='local')).toBe(true);
+});

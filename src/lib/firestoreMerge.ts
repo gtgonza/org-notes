@@ -253,6 +253,15 @@ export function mergeWorkspaceState(
   ctx: MergeContext = {},
   options: { firstSync?: boolean } = {},
 ): WorkspaceMergeResult {
+  // Materialize each iterable once. This also supports single-use iterators.
+  ctx = {
+    ...ctx,
+    skipNoteIds: new Set(ctx.skipNoteIds),
+    dirtyNoteIds: new Set(ctx.dirtyNoteIds),
+    pendingNoteIds: new Set(ctx.pendingNoteIds),
+    dirtyFolderPaths: normalizedPaths(ctx.dirtyFolderPaths),
+    pendingFolderPaths: normalizedPaths(ctx.pendingFolderPaths),
+  };
   const remoteNoteMap = new Map(remoteNotes.map((note) => [note.id, note]));
   const localNoteMap = new Map(localNotes.map((note) => [note.id, note]));
   const noteIds = new Set([...localNoteMap.keys(), ...remoteNoteMap.keys()]);
@@ -302,20 +311,25 @@ export function cloudWorkspaceToMetadata(workspace: CloudWorkspace): OrgNotesMet
 }
 
 function shouldSkipNote(id: string, ctx: MergeContext): boolean {
-  return new Set(ctx.skipNoteIds ?? []).has(id);
+  return contains(ctx.skipNoteIds,id);
+}
+
+function contains(values: Iterable<string> | undefined, key: string) {
+  return values instanceof Set ? values.has(key) : new Set(values).has(key);
+}
+
+class FolderPaths extends Set<string> {}
+function normalizedPaths(values?: Iterable<string>) {
+  return values instanceof FolderPaths ? values : new FolderPaths(Array.from(values ?? [],normalizeFolder));
 }
 
 function shouldProtectLocalNote(local: Note, ctx: MergeContext): boolean {
-  if (new Set(ctx.pendingNoteIds ?? []).has(local.id)) return true;
-  if (new Set(ctx.dirtyNoteIds ?? []).has(local.id)) return true;
-  return false;
+  return contains(ctx.pendingNoteIds,local.id) || contains(ctx.dirtyNoteIds,local.id);
 }
 
 function shouldProtectLocalFolder(local: Folder, ctx: MergeContext): boolean {
   const path = normalizeFolder(local.path);
-  if (new Set([...(ctx.pendingFolderPaths ?? [])].map(normalizeFolder)).has(path)) return true;
-  if (new Set([...(ctx.dirtyFolderPaths ?? [])].map(normalizeFolder)).has(path)) return true;
-  return false;
+  return normalizedPaths(ctx.pendingFolderPaths).has(path) || normalizedPaths(ctx.dirtyFolderPaths).has(path);
 }
 
 function remoteWinsTie(local: Note, remote: CloudNote): boolean {

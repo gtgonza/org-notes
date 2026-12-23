@@ -1,3 +1,5 @@
+import { externalBodyTransaction } from '../../lib/editorSync';
+import { editorSnapshot } from '../../lib/editorSnapshot';
 import type { NodeViewRendererProps } from '@tiptap/core';
 import type { Node as ProseNode } from '@tiptap/pm/model';
 import type { EditorView } from '@tiptap/pm/view';
@@ -69,7 +71,8 @@ export function formulaShortcut(view: EditorView, event: KeyboardEvent) {
 // Drafts stay out of the document and its undo stack until confirmation.
 function openFormula(view: EditorView, display: boolean, pos?: number) {
   if (panels.has(view)) return true;
-  const {doc, selection} = view.state;
+  const initial = view.state;
+  const {doc, selection} = initial;
   const existing = pos == null ? null : doc.nodeAt(pos);
   const original = String(existing?.attrs.latex ?? doc.textBetween(selection.from,selection.to));
   const panel = document.createElement('div');
@@ -104,7 +107,7 @@ function openFormula(view: EditorView, display: boolean, pos?: number) {
   }
   function place() {
     if (!active || view.isDestroyed) return;
-    const rect = (pos != null ? view.nodeDOM(pos) as HTMLElement | null : null)?.getBoundingClientRect()
+    const rect = (pos != null && pos < view.state.doc.content.size ? view.nodeDOM(pos) as HTMLElement | null : null)?.getBoundingClientRect()
       ?? view.coordsAtPos(Math.min(pos ?? selection.from, view.state.doc.content.size));
     const width = panel.offsetWidth;
     const height = panel.offsetHeight;
@@ -175,14 +178,32 @@ function openFormula(view: EditorView, display: boolean, pos?: number) {
     const latex = input.value.trim();
     dispose();
     if (view.isDestroyed) return;
-    if (!view.state.doc.eq(doc)) return;
+    // A cloud update can arrive while the draft is outside ProseMirror.
+    // Map untouched targets and archive overlapping drafts instead of silently
+    // losing the input or replacing the other device's equation.
+    const changes = externalBodyTransaction(initial,view.state.doc);
+    const mapped = changes && pos != null ? changes.mapping.mapResult(pos) : null;
+    let at = mapped?.pos ?? pos;
+    const range = changes ? selection.map(view.state.doc,changes.mapping) : selection;
     const tr = view.state.tr;
-    let at = pos;
-    if (save && latex && latex !== existing?.attrs.latex) {
-      if (pos != null) tr.setNodeAttribute(pos,'latex',latex);
+    const formula = doc.type.schema.nodes[display ? 'blockMath' : 'inlineMath'].create({latex});
+    const changed = save && latex && latex !== existing?.attrs.latex;
+    if (changes && (existing
+        ? mapped?.deleted || !tr.doc.nodeAt(at!)?.eq(existing)
+        : !(range instanceof TextSelection) || !range.$from.sameParent(range.$to) ||
+          changes.mapping.mapResult(selection.from).deleted || !range.content().eq(selection.content()))) {
+      if (changed) {
+        const draft = pos != null ? initial.tr.setNodeAttribute(pos,'latex',latex)
+          : initial.tr.replaceSelectionWith(formula,false);
+        view.dom.dispatchEvent(new CustomEvent('formula-conflict',{detail:editorSnapshot(draft.doc).markdown}));
+      }
+      if (focus) view.focus();
+      return;
+    }
+    if (changed) {
+      if (at != null) tr.setNodeAttribute(at,'latex',latex);
       else {
-        const formula = doc.type.schema.nodes[display ? 'blockMath' : 'inlineMath'].create({latex});
-        tr.setSelection(selection).replaceSelectionWith(formula,false);
+        tr.setSelection(range).replaceSelectionWith(formula,false);
         tr.doc.descendants((n,p) => {
           if (n === formula) at = p;
           return at == null;
@@ -197,7 +218,7 @@ function openFormula(view: EditorView, display: boolean, pos?: number) {
         next = Selection.near(tr.doc.resolve(target+1));
       }
       if (next) tr.setSelection(next).scrollIntoView();
-    } else if (focus && !tr.docChanged) tr.setSelection(selection);
+    } else if (focus && !tr.docChanged) tr.setSelection(range);
     if (tr.docChanged || tr.selectionSet) {
       view.dispatch(closeHistory(tr));
       if (tr.docChanged) view.dispatch(closeHistory(view.state.tr));

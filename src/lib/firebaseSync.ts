@@ -35,6 +35,8 @@ import { resolveFirebaseConfig, type FirebaseConfig } from './firebaseConfig';
 import {
   folderDocId,
   mergeWorkspaceState,
+  notesEqual,
+  noteToCloud,
   parseCloudFolder,
   parseCloudNote,
   parseCloudWorkspace,
@@ -137,6 +139,9 @@ export class FirebaseSyncEngine {
   private mergingRemote = false;
   private queuedRemote = false;
   private migrating = false;
+  private initialized = false;
+  private session = 0;
+  private writeStartedAt = 0;
   private started = false;
   private writing = false;
   private queuedWrite = false;
@@ -171,6 +176,8 @@ export class FirebaseSyncEngine {
 
   stop(): void {
     this.started = false;
+    this.session++;
+    this.initialized = false;
     this.clearWriteTimer();
     this.stopListeners();
     this.authUnsub?.();
@@ -178,6 +185,9 @@ export class FirebaseSyncEngine {
   }
 
   async reloadConfig(): Promise<void> {
+    this.session++;
+    this.initialized = false;
+    this.clearWriteTimer();
     this.stopListeners();
     this.authUnsub?.();
     this.authUnsub = null;
@@ -224,7 +234,8 @@ export class FirebaseSyncEngine {
 
   notifyOnline(): void {
     this.setState({ online: true });
-    if (this.user) this.scheduleWrite(FIRESTORE_STRUCTURAL_DEBOUNCE_MS);
+    if (this.user && !this.initialized && !this.migrating) void this.handleUser(this.user);
+    else if (this.user) this.scheduleWrite(FIRESTORE_STRUCTURAL_DEBOUNCE_MS);
     else this.refreshStatus();
   }
 
@@ -259,6 +270,7 @@ export class FirebaseSyncEngine {
   }
 
   private async boot(): Promise<void> {
+    const session = this.session;
     const config = resolveFirebaseConfig();
     this.setState({ configured: Boolean(config) });
     if (!config) {
@@ -270,6 +282,7 @@ export class FirebaseSyncEngine {
       this.auth = getAuth(this.app);
       this.db = initFirestore(this.app);
       await getRedirectResult(this.auth).catch(() => null);
+      if (session !== this.session || !this.started) return;
       this.authUnsub = onAuthStateChanged(this.auth, (user) => {
         void this.handleUser(user);
       });
@@ -279,6 +292,10 @@ export class FirebaseSyncEngine {
   }
 
   private async handleUser(user: User | null): Promise<void> {
+    const session = ++this.session;
+    this.clearWriteTimer();
+    this.initialized = false;
+    this.migrating = false;
     this.stopListeners();
     this.user = user;
     this.remoteNotes.clear();
@@ -310,11 +327,17 @@ export class FirebaseSyncEngine {
     });
 
     try {
-      await this.migrateLocalWorkspace(user.uid);
+      if (!this.online()) { this.notifyOffline(); return; }
+      await this.migrateLocalWorkspace(user.uid,session);
+      if (session !== this.session) return;
+      this.initialized = true;
       this.listen(user.uid);
+      if (this.dirtyNoteIds.size || this.dirtyFolderPaths.size) this.scheduleWrite(FIRESTORE_WRITE_DEBOUNCE_MS);
       this.refreshStatus();
     } catch (error) {
-      this.setWriteError(error);
+      if (session !== this.session) return;
+      if (!this.online()) this.notifyOffline();
+      else this.setWriteError(error);
     }
   }
 
@@ -408,7 +431,7 @@ export class FirebaseSyncEngine {
     this.unsubscribers.push(notesUnsub, foldersUnsub, workspaceUnsub, dictionaryUnsub);
   }
 
-  private async migrateLocalWorkspace(uid: string): Promise<void> {
+  private async migrateLocalWorkspace(uid: string, session: number): Promise<void> {
     if (!this.db) return;
     this.migrating = true;
     this.setState({ status: 'syncing', message: 'Guardando…', pending: true });
@@ -419,6 +442,7 @@ export class FirebaseSyncEngine {
         getDoc(doc(this.db, 'users', uid, 'meta', 'workspace')),
         getDoc(doc(this.db, 'users', uid, 'settings', 'dictionary')),
       ]);
+      if (session !== this.session) return;
       this.remoteWorkspace = workspaceSnap.exists()
         ? parseCloudWorkspace(workspaceSnap.data() as Record<string, unknown>)
         : null;
@@ -455,6 +479,7 @@ export class FirebaseSyncEngine {
         metadata: merged.metadata,
         dictionary: dictionaryMerge.dictionary,
       });
+      if (session !== this.session) return;
       await this.commitUploads(
         uid,
         merged.noteUploads,
@@ -462,16 +487,19 @@ export class FirebaseSyncEngine {
         merged.uploadMetadata ? merged.metadata : null,
         dictionaryMerge.upload ? dictionaryMerge.dictionary : null,
       );
+      if (session !== this.session) return;
       await this.clearCommittedDirty(merged.noteUploads, merged.folderUploads);
-      saveMigratedUid(uid);
+      if (session === this.session) saveMigratedUid(uid);
     } finally {
-      this.migrating = false;
-      this.setState({ pending: this.hasPendingWork() });
+      if (session === this.session) {
+        this.migrating = false;
+        this.setState({ pending: this.hasPendingWork() });
+      }
     }
   }
 
   private async applyRemoteSnapshot(): Promise<void> {
-    if (!this.user || this.migrating) return;
+    if (!this.user || !this.initialized || this.migrating) return;
     if (this.mergingRemote) {
       this.queuedRemote = true;
       return;
@@ -516,6 +544,8 @@ export class FirebaseSyncEngine {
         this.scheduleWrite(FIRESTORE_STRUCTURAL_DEBOUNCE_MS);
       }
       this.refreshStatus();
+    } catch (error) {
+      this.setWriteError(error);
     } finally {
       this.mergingRemote = false;
       if (this.queuedRemote) {
@@ -535,16 +565,21 @@ export class FirebaseSyncEngine {
     if (!this.state.pending || this.state.status !== status || this.state.message !== message) {
       this.setState({ pending: true, status, message });
     }
-    if (this.paused) return;
-    this.clearWriteTimer();
+    if (this.paused || !this.initialized) return;
+    // Keep coalescing bursts, but upload during continuous writing too.
+    const now = Date.now();
+    if (this.writeTimer === null) this.writeStartedAt = now;
+    else this.clearWriteTimer();
+    const delay = Math.min(delayMs, Math.max(0,this.writeStartedAt + 3000 - now));
     this.writeTimer = setTimeout(() => {
       this.writeTimer = null;
       void this.flushWrites();
-    }, delayMs);
+    }, delay);
   }
 
   private async flushWrites(): Promise<void> {
-    if (!this.user || !this.db || this.paused) return;
+    if (!this.user || !this.db || this.paused || !this.initialized) return;
+    const session = this.session;
     if (this.applyingRemote) {
       this.scheduleWrite(FIRESTORE_WRITE_DEBOUNCE_MS);
       return;
@@ -571,6 +606,14 @@ export class FirebaseSyncEngine {
         this.mergeContext(snapshot),
       );
       const dictionaryMerge = mergeDictionary(snapshot.dictionary ?? emptyDictionary(), this.remoteDictionary);
+      // Typing then undoing before the debounce expires produces no upload.
+      // Acknowledge that snapshot too, or its dirty flag blocks future edits.
+      const unchanged: CloudNote[] = [];
+      for (const n of snapshot.notes) {
+        if (!this.dirtyNoteIds.has(n.id)) continue;
+        const remote = this.remoteNotes.get(n.id);
+        if (remote && notesEqual(n,remote)) unchanged.push(noteToCloud(n));
+      }
       await this.commitUploads(
         this.user.uid,
         merged.noteUploads,
@@ -578,13 +621,14 @@ export class FirebaseSyncEngine {
         merged.uploadMetadata ? merged.metadata : null,
         dictionaryMerge.upload ? dictionaryMerge.dictionary : null,
       );
-      await this.clearCommittedDirty(merged.noteUploads, merged.folderUploads);
-      this.dirtyNoteIds.clear();
-      this.dirtyFolderPaths.clear();
+      if (session !== this.session) return;
+      await this.clearCommittedDirty([...merged.noteUploads,...unchanged], merged.folderUploads);
+      if (session !== this.session) return;
       this.markUnsentLocalEdits();
       this.setState({ pending: this.hasPendingWork() });
       this.refreshStatus();
     } catch (error) {
+      if (session !== this.session) return;
       if (!this.online()) this.notifyOffline();
       else this.setWriteError(error);
     } finally {
@@ -607,6 +651,7 @@ export class FirebaseSyncEngine {
     dictionary: PersonalDictionary | null = null,
   ): Promise<void> {
     if (!this.db) return;
+    const session = this.session;
     // Archive a divergent remote version before an upload replaces it.
     if (this.host.preserveRemote && notes.length) {
       const local = new Map(this.host.getSnapshot().notes.map(n=>[n.id,n]));
@@ -618,6 +663,7 @@ export class FirebaseSyncEngine {
         }
       }
     }
+    if (session !== this.session) return;
     const committedNoteIds = notes.map((note) => note.id);
     const committedFolderPaths = folders.map((folder) => folder.path);
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
@@ -653,28 +699,27 @@ export class FirebaseSyncEngine {
         const batch = writeBatch(this.db);
         for (const op of ops.slice(i, i + BATCH_LIMIT)) op(batch);
         await batch.commit();
+        if (session !== this.session) return;
       }
       for (const note of notes) {
         this.remoteNotes.set(note.id, note);
         this.pendingNoteIds.delete(note.id);
-        this.dirtyNoteIds.delete(note.id);
       }
       for (const folder of folders) {
         this.remoteFolders.set(folder.path, folder);
         this.pendingFolderPaths.delete(folder.path);
-        this.dirtyFolderPaths.delete(folder.path);
       }
       if (metadata) this.remoteWorkspace = workspaceToCloud(metadata);
       if (dictionary) {
         this.remoteDictionary = parseDictionary(dictionary);
         this.pendingDictionary = false;
       }
-    } catch (error) {
-      throw error;
     } finally {
-      for (const id of committedNoteIds) this.pendingNoteIds.delete(id);
-      for (const path of committedFolderPaths) this.pendingFolderPaths.delete(path);
-      if (dictionary) this.pendingDictionary = false;
+      if (session === this.session) {
+        for (const id of committedNoteIds) this.pendingNoteIds.delete(id);
+        for (const path of committedFolderPaths) this.pendingFolderPaths.delete(path);
+        if (dictionary) this.pendingDictionary = false;
+      }
     }
   }
 
@@ -688,12 +733,13 @@ export class FirebaseSyncEngine {
     const nextNotes = snapshot.notes.map((note) => {
       const committed = committedNotes.get(note.id);
       if (!committed) return note;
-      if (note.updated !== committed.updated || note.body !== committed.body || note.title !== committed.title) {
+      if (note.updated !== committed.updated || note.body !== committed.body || note.title !== committed.title ||
+          note.folder !== committed.folder || note.deleted !== committed.deleted || note.slug !== committed.slug) {
         return note;
       }
+      this.dirtyNoteIds.delete(note.id);
       if (!note.dirty && note.lastSyncedUpdated === committed.updated) return note;
       changed = true;
-      this.dirtyNoteIds.delete(note.id);
       return {
         ...note,
         dirty: false,

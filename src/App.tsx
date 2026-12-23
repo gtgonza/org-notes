@@ -970,6 +970,11 @@ export default function App() {
               const note = notes.find((n) => n.id === id);
               if (note) openNote(note);
             }}
+            onFormulaConflict={body=>{
+              void keepVersion({...current,body,updated:nowIso()},'Fórmula en conflicto').then(()=>{
+                warn('La fórmula cambió en otro dispositivo. Tu borrador se guardó en el historial.');
+              }).catch(reportStorageError);
+            }}
             onRecovery={() => {flushPendingSave();showRecovery(current.id);}}
             onExport={() => exportNoteMarkdown(current)}
             onDelete={async () => {
@@ -1194,6 +1199,7 @@ function NoteView(props: {
   onTag: (tag: string) => void;
   onOpenBacklink: (id: string) => void;
   onRecovery: () => void;
+  onFormulaConflict: (body:string)=>void;
   onExport: () => void;
   onDelete: () => void;
 }) {
@@ -1294,6 +1300,7 @@ function NoteView(props: {
           <LiveEditor
             key={note.id}
             body={note.body}
+            onFormulaConflict={props.onFormulaConflict}
             notes={props.notes}
             sectionColors={props.sectionColors}
             folded={props.folded}

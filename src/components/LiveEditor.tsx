@@ -34,6 +34,7 @@ function textBeforeCursor(editor: { state: { selection: { from: number }; doc: {
 
 export function LiveEditor(props: {
   body: string;
+  onFormulaConflict: (body: string) => void;
   notes: Note[];
   sectionColors: Record<string, string>;
   folded: number[];
@@ -115,7 +116,7 @@ export function LiveEditor(props: {
       },
       handleKeyDown: (view, event) => {
         const keys = keyStateRef.current;
-        if (event.isComposing || view.composing) return false;
+        if (event.isComposing || event.keyCode === 229 || view.composing) return false;
         if (keys.wikiOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
           event.preventDefault();
           setWikiIndex((index) => {
@@ -213,6 +214,14 @@ export function LiveEditor(props: {
     editor.view.dom.addEventListener('click', onClick);
     return () => editor.view.dom.removeEventListener('click', onClick);
   }, [editor]);
+
+  useEffect(() => {
+    if (!editor) return;
+    const dom = editor.view.dom;
+    const onConflict = (event: Event) => props.onFormulaConflict((event as CustomEvent<string>).detail);
+    dom.addEventListener('formula-conflict',onConflict);
+    return () => dom.removeEventListener('formula-conflict',onConflict);
+  },[editor,props.onFormulaConflict]);
 
   const before = editor && editor.state.selection.empty && !editor.state.selection.$from.parent.type.spec.code
     ? textBeforeCursor(editor) : '';

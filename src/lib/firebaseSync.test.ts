@@ -410,6 +410,80 @@ describe('FirebaseSyncEngine realtime sync', () => {
     vi.unstubAllGlobals();
   });
 
+  it('reads the server before uploading after an offline startup and reconnects listeners', async()=>{
+    const {host,snapshot}=createHost();
+    let online=false;
+    host.isOnline=()=>online;
+    const engine=new FirebaseSyncEngine(host);
+    engine.start();
+    await vi.waitFor(()=>expect(fake.authCallback).toBeTypeOf('function'));
+    fake.authCallback?.({uid:'user-1',email:null,displayName:null});
+    await vi.waitFor(()=>expect(engine.getState().status).toBe('offline'));
+    const remote=(body:string,date:string)=>{
+      fake.notes.set('inbox',{id:'inbox',data:{...remoteNote({id:'inbox',body,updated:date})}});
+    };
+    remote('nube','2027-01-01T00:00:00Z');
+    expect(fake.commitCount).toBe(0);
+    online=true;
+    engine.notifyOnline();
+    await vi.waitFor(()=>expect(snapshot.notes[0].body).toBe('nube'));
+    remote('posterior','2027-01-02T00:00:00Z');
+    fake.emit('users/user-1/notes');
+    await vi.waitFor(()=>expect(snapshot.notes[0].body).toBe('posterior'));
+    engine.stop();
+  });
+
+  it('does not let an old acknowledgement clear edits while the batch is in flight',async()=>{
+    const {host,snapshot}=createHost();
+    const engine=new FirebaseSyncEngine(host);
+    await signIn(engine);
+    let release!:()=>void;
+    fake.commitImpl=()=>new Promise(resolve=>{release=resolve;});
+    const edit=(body:string)=>{
+      snapshot.notes=[{...snapshot.notes[0],body,dirty:true,updated:'2027-01-02T00:00:00Z'}];
+      engine.notifyNoteEdit('inbox');
+    };
+    edit('primero');
+    await vi.waitFor(()=>expect(release).toBeTypeOf('function'),{timeout:2000});
+    edit('último');
+    fake.commitImpl=null;
+    release();
+    await vi.waitFor(()=>expect(fake.notes.get('inbox')?.data.body).toBe('último'),{timeout:2500});
+    expect(snapshot.notes[0].body).toBe('último');
+    engine.stop();
+  });
+
+  it('accepts later remote edits after undoing back to the synced body',async()=>{
+    const {host,snapshot}=createHost();
+    const engine=new FirebaseSyncEngine(host);
+    await signIn(engine);
+    const original=snapshot.notes[0];
+    snapshot.notes=[{...original,dirty:true,body:'transitorio'}];
+    engine.notifyNoteEdit('inbox');
+    snapshot.notes=[{...original,dirty:true,updated:'2027-01-01T00:00:00Z'}];
+    engine.notifyNoteEdit('inbox');
+    await vi.waitFor(()=>expect(snapshot.notes[0].dirty).toBe(false),{timeout:2000});
+    fake.notes.set('inbox',{id:'inbox',data:{...remoteNote({id:'inbox',body:'nuevo',updated:'2027-01-02T00:00:00Z'})}});
+    fake.emit('users/user-1/notes');
+    await vi.waitFor(()=>expect(snapshot.notes[0].body).toBe('nuevo'));
+    engine.stop();
+  });
+
+  it('uploads without waiting indefinitely for a typing pause',async()=>{
+    const {host,snapshot}=createHost();
+    const engine=new FirebaseSyncEngine(host);
+    await signIn(engine);
+    vi.useFakeTimers();
+    try {
+      for(let i=0;i<8;i++){
+        snapshot.notes=[{...snapshot.notes[0],body:'texto '+i,updated:new Date(Date.now()+i).toISOString(),dirty:true}];
+        engine.notifyNoteEdit('inbox');
+        await vi.advanceTimersByTimeAsync(400);
+      }
+      expect(fake.notes.get('inbox')?.data.body).toBe('texto 7');
+    } finally {engine.stop();vi.useRealTimers();}
+  });
+
   it('settles to synced with pending false after sign-in and migration', async () => {
     const { host } = createHost({
       notes: [note({ id: 'inbox', title: 'Inbox', body: '# Inbox\n', dirty: true })],

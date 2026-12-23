@@ -9,6 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit --pretty false",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:sync": "node e2e/sync.mjs",
     "test:watch": "vitest",
     "test:e2e": "npm run build && node e2e/run.mjs"
   },
@@ -32,6 +34,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "@vitest/coverage-v8": "5.1.2",
     "playwright": "^1.66.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",

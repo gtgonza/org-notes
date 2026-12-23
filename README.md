@@ -107,3 +107,38 @@ Abre **Más acciones de la nota → Historial y recuperación**. También puedes
 La suite `e2e/recovery.mjs` usa perfiles temporales y notas ficticias. Prueba el historial, la papelera tras recargar,
 la descarga e importación, los archivos inválidos y la copia automática. En Chromium comprueba además
 la retención y el rechazo de una restauración ante una escritura concurrente.
+
+## Robustez del editor y de la sincronización
+
+La escritura continua inicia un intento de sincronización a los tres segundos como máximo mientras
+la sesión esté inicializada y disponible. El guardado local mantiene sus propios tiempos. Al volver
+de un inicio sin conexión se lee la nube antes de enviar cambios y se reactivan los listeners.
+Un acuse de recibo antiguo no debe marcar como guardado un texto más reciente.
+
+Si otro cliente cambia la nota mientras se edita una fórmula, el editor intenta ubicar de nuevo
+la selección. Cuando los cambios se superponen, conserva el contenido remoto y deja el borrador
+confirmado en **Historial y recuperación → Fórmula en conflicto**. La comparación y recuperación
+de ese borrador se hacen en el navegador donde se escribió.
+
+### Validación antes de publicar
+
+- `npm run test:coverage` incluye los archivos de aplicación de `src`, incluso los que las pruebas
+  unitarias no cargan. Excluye los propios tests, declaraciones de tipos y el esquema de pruebas.
+  El informe de V8 no incluye las ejecuciones en navegador.
+- `src/lib/editorSequences.test.ts` recorre 2.000 semillas de 12 pasos. Comprueba validez, posición del
+  cursor, conservación del texto y las fórmulas, reimportación y deshacer/rehacer. Los fallos indican
+  semilla y paso. Una prueba separada importa y vuelve a leer 2.500 documentos.
+- `WRITING_ENGINES=chromium,firefox,webkit` con `npm run test:e2e` agrega los tres motores a las
+  pruebas de escritura y recuperación. La prueba táctil usa perfiles Pixel 7 y iPhone 13,
+  compara capturas de la fórmula antes y después de cancelar y recargar, y verifica la composición
+  de texto en Chromium. No sustituye el teclado del sistema en un teléfono físico.
+- La prueba de duración mide memoria JavaScript retenida después de cuatro recolecciones de basura.
+  Los límites de 96 MiB de crecimiento, 500 ms en el percentil 95 y 4 o 12 segundos por ráfaga
+  detectan bloqueos graves. No son objetivos de latencia ni una garantía de ausencia de fugas.
+- Para `npm run test:sync`, instala Java 17 y Chromium de Playwright. Define `FIRESTORE_JAR` con la ruta al
+  [emulador oficial 1.19.8](https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.19.8.jar)
+  y opcionalmente `JAVA_BIN` con la ruta al ejecutable. El script verifica el archivo, crea un servidor
+  local con las reglas del repositorio y dos perfiles aislados de Chrome. Solo el servidor de pruebas
+  sustituye el inicio de sesión por una identidad ficticia. El SDK, la interfaz y la persistencia
+  ejecutan sincronización bidireccional, desconexión, reconexión, conflictos y recarga sin acceder
+  al proyecto de Firebase de producción.
