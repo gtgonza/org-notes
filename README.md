@@ -90,3 +90,20 @@ El ensayo de escritura compara el tiempo total de ingresar 80 caracteres en nota
 párrafos. Las muestras individuales miden desde el evento de teclado hasta la tarea programada tras
 la entrada. Incluyen esperas del navegador y no miden el instante en que la pantalla termina de dibujar.
 Para comparar versiones, usa el mismo equipo y navegador, alterna las compilaciones y toma la mediana.
+
+## Historial, papelera y respaldos
+
+Abre **Más acciones de la nota → Historial y recuperación**. También puedes entrar por
+**Ajustes → Papelera y respaldos** cuando no tengas una nota abierta.
+
+- El historial guarda hasta 50 versiones locales por nota. Agrupa los guardados de escritura en ventanas de cinco minutos. Al restaurar una versión conserva la actual. La comparación señala líneas añadidas y eliminadas en el Markdown.
+- La papelera muestra 30 días inicialmente. Puedes elegir 7, 30, 90, 365 días o todo. Es un filtro, sin borrado físico de los registros de sincronización. Recuperar una nota vuelve a crear su ruta si hace falta.
+- El respaldo automático se comprueba al abrir la aplicación, al volver y cada minuto mientras esté visible. Se genera en un trabajador del navegador cada 24 horas por defecto. Puedes elegir 1, 6 o 24 horas y entre 3 y 30 copias locales por tipo. Se conservan siete por tipo inicialmente. Una pestaña cerrada no ejecuta tareas.
+- El JSON incluye notas, registros eliminados, carpetas, colores, elementos fijados y palabras personales. No incluye credenciales, historial, atajos, ni preferencias del dispositivo. La suma SHA-256 detecta cambios accidentales. Solo importa archivos de confianza.
+- Las copias y el historial comparten el almacenamiento local de la aplicación y se pierden al borrar sus datos. **Descarga un respaldo fuera del navegador.** Los archivos no están cifrados. En navegadores compatibles puedes autorizar una carpeta de exportación automática. El permiso puede caducar. La aplicación no borra archivos de esa carpeta.
+- La restauración completa crea una copia de seguridad previa, comprueba si cambiaron notas o carpetas y actualiza ambas colecciones en una sola transacción. Las notas posteriores pasan a la papelera. Si usas Firebase, los cambios se sincronizan. Evita editar en otros dispositivos durante la restauración.
+- Las versiones divergentes conocidas durante una sincronización quedan disponibles en el historial local del navegador que las detecta. No es un historial remoto ni una fusión automática de cambios.
+
+La suite `e2e/recovery.mjs` usa perfiles temporales y notas ficticias. Prueba el historial, la papelera tras recargar,
+la descarga e importación, los archivos inválidos y la copia automática. En Chromium comprueba además
+la retención y el rechazo de una restauración ante una escritura concurrente.

@@ -1,3 +1,8 @@
+import { Recovery } from './components/Recovery';
+import { commitRecovery, keepVersion, preserveChanges, reportStorageError } from './lib/db';
+import { policy, restoreLibrary, type Library } from './lib/recovery';
+import { ws } from './lib/backups';
+import { runBackup } from './lib/runBackup';
 import { checkpointEdits, restoreCheckpoint } from './lib/editRecovery';
 import { useNoteProjection } from './useNoteProjection';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -164,6 +169,9 @@ export default function App() {
   const [folds, setFolds] = useState<Record<string, number[]>>({});
   const [globalFold, setGlobalFold] = useState<GlobalFold>('all');
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [recovery, showRecovery] = useState<string | null>(null);
+  const [warning, warn] = useState('');
+  const restoring = useRef(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captureToast, setCaptureToast] = useState<{ id: string; slug: string } | null>(null);
@@ -353,7 +361,7 @@ export default function App() {
       writes.set(pending.id, pending);
       void saveNote(pending).then(() => {
         if (writes.get(pending.id) === pending) writes.delete(pending.id);
-      }).catch(error => console.error('No se pudo guardar la nota', error));
+      }).catch(reportStorageError);
     }
   }, []);
 
@@ -373,6 +381,7 @@ export default function App() {
   }, [setNotes, flushPendingSave, notesRef]);
 
   const persistNow = useCallback(async (nextNotes: Note[], structural = false, holdSync = false) => {
+    preserveChanges(notesRef.current,nextNotes,'Organización');
     setNotes(nextNotes);
     const drafts = loadDraftState();
     const ephemeralIds = new Set(untouchedDraftIds(nextNotes, drafts));
@@ -573,6 +582,7 @@ export default function App() {
   useEffect(() => {
     if (!ready) return;
     const engine = new FirebaseSyncEngine({
+      preserveRemote: note => keepVersion(note,'Nube'),
       getSnapshot: () => {
         const drafts = loadDraftState();
         const skipNoteIds = untouchedDraftIds(notesRef.current, drafts);
@@ -591,6 +601,7 @@ export default function App() {
         };
       },
       applyRemote: async (result) => {
+        if (restoring.current) throw new Error('Restauración en curso');
         applyingRemote.current = true;
         try {
           const drafts = loadDraftState();
@@ -600,6 +611,7 @@ export default function App() {
             ...ephemeral,
           ]);
           flushPendingSave();
+          preserveChanges(notesRef.current,remoteNotes,'Antes de sincronizar');
           setNotes(remoteNotes);
           await saveNotes(notesToPersist(remoteNotes, drafts));
           setFolders(result.folders);
@@ -672,6 +684,80 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [leaveUntouchedDraft]);
+
+  const workspace = useCallback(() => ws({...settingsRef.current,words:dictionaryRef.current.words}),[]);
+  const backup = useCallback(async (kind: 'Manual'|'Automático'|'Antes de restaurar') => {
+    if (kind !== 'Automático') flushPendingSave();
+    await runBackup({kind,policy:policy(),workspace:workspace()});
+  },[workspace,flushPendingSave]);
+
+  useEffect(()=>{
+    if (!ready) return;
+    const error = () => warn('Error de almacenamiento. Revisa el espacio disponible y exporta tus notas.');
+    const tick = () => {
+      if (restoring.current || document.hidden) return;
+      void backup('Automático').catch(e=>warn(String(e)));
+    };
+    window.addEventListener('org-notes-storage-error',error);
+    const start = window.setTimeout(tick,5000);
+    const interval = window.setInterval(tick,60000);
+    document.addEventListener('visibilitychange',tick);
+    return ()=>{
+      clearTimeout(start);
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange',tick);
+      window.removeEventListener('org-notes-storage-error',error);
+    };
+  },[ready,backup]);
+
+  const recover = async (saved: Library | Note) => {
+    if (applyingRemote.current || restoring.current) throw new Error('Espera a que termine la sincronización.');
+    const all = 'notes' in saved;
+    const initial = notesRef.current;
+    const dirs = foldersRef.current;
+    const existing = notesToPersist(initial,loadDraftState());
+    const before = {...workspace(),notes:existing,folders:dirs};
+    if (all) await backup('Antes de restaurar');
+    else flushPendingSave();
+    if (initial !== notesRef.current || dirs !== foldersRef.current || applyingRemote.current)
+      throw new Error('La biblioteca cambió. Vuelve a revisar la versión.');
+    const next = all ? restoreLibrary(before,saved) : {
+      ...before,
+      notes:assignNoteSlugs([...existing.filter(n=>n.id!==saved.id),saved]),
+      folders:ensureFolderPath(dirs,saved.folder),
+    };
+    restoring.current = true;
+    engineRef.current?.pause();
+    try {
+      await commitRecovery(existing,next.notes,next.folders,dirs);
+      clearUndoTimer();
+      undoRef.current = null;
+      setUndo(null);
+      setNotes(next.notes);
+      setFolders(next.folders);
+      foldersRef.current = next.folders;
+      if (all) {
+        saveDraftState({ids:[],touched:[]});
+        setSettings(s=>({...s,pinnedNotes:next.pinnedNotes,pinnedFolders:next.pinnedFolders,
+          sectionColors:next.sectionColors,lastNoteId:null,selectedFolder:''}));
+        persistDictionary({words:next.words,updated:nowIso()});
+        bumpWorkspaceMetadata();
+        setFolds({});
+        void setMeta('folds',{}).catch(reportStorageError);
+        go({kind:'home'});
+      } else {
+        saveDraftState(forgetDraft(loadDraftState(),saved.id));
+        openNote(next.notes.find(n=>n.id===saved.id)!);
+      }
+      showRecovery(null);
+    } finally {
+      restoring.current = false;
+      if (!undoRef.current) {
+        engineRef.current?.resume();
+        notifyStructuralChange();
+      }
+    }
+  };
 
   const showList = route.kind === 'home' || (!current && route.kind !== 'todos');
 
@@ -884,6 +970,7 @@ export default function App() {
               const note = notes.find((n) => n.id === id);
               if (note) openNote(note);
             }}
+            onRecovery={() => {flushPendingSave();showRecovery(current.id);}}
             onExport={() => exportNoteMarkdown(current)}
             onDelete={async () => {
               if (!confirm(`¿Eliminar “${current.title}”?`)) return;
@@ -956,7 +1043,10 @@ export default function App() {
         />
       )}
 
-      {captureToast && !undo && (
+      {warning && recovery === null && !undo && <div className="undo-toast" role="alert">
+        <span>{warning}</span><button onClick={()=>warn('')}>Cerrar</button>
+      </div>}
+      {captureToast && !undo && !warning && (
         <CaptureToast
           message={CAPTURE_SAVED_TOAST}
           onOpen={() => {
@@ -998,6 +1088,21 @@ export default function App() {
         />
       )}
 
+      {recovery !== null && <Recovery
+        notes={notes}
+        current={notes.find(n=>n.id===recovery && !n.deleted)}
+        close={()=>showRecovery(null)}
+        warning={warning}
+        backup={()=>backup('Manual')}
+        restore={recover}
+        recover={async (old,original)=>{
+          const latest = notesRef.current.find(n=>n.id===old.id);
+          if (!latest || latest.updated!==original.updated || latest.body!==original.body)
+            throw new Error('La nota cambió. Vuelve a abrir el historial.');
+          await recover(touchNote(latest,{body:old.body,title:old.title,folder:old.folder}));
+        }}
+      />}
+
       {settingsOpen && (
         <SettingsModal
           cloudState={cloudState}
@@ -1023,6 +1128,7 @@ export default function App() {
             clearSavedFirebaseConfig();
             await engineRef.current?.reloadConfig();
           }}
+          onRecovery={() => {flushPendingSave();setSettingsOpen(false);showRecovery('');}}
           onExportAll={() => void exportAllZip(notes)}
         />
       )}
@@ -1087,6 +1193,7 @@ function NoteView(props: {
   onWiki: (target: string) => void;
   onTag: (tag: string) => void;
   onOpenBacklink: (id: string) => void;
+  onRecovery: () => void;
   onExport: () => void;
   onDelete: () => void;
 }) {
@@ -1162,6 +1269,7 @@ function NoteView(props: {
                 </div>
                 <button onClick={() => { setMenuOpen(false); setTutorialOpen(true); }}>Tutorial</button>
                 <button onClick={() => { setMenuOpen(false); setSpellcheckOpen(true); }}>Ortografía</button>
+                <button onClick={() => { setMenuOpen(false); props.onRecovery(); }}>Historial y recuperación</button>
                 <button onClick={() => { setMenuOpen(false); props.onExport(); }}>Exportar</button>
                 <button className="mobile-only" onClick={() => { setMenuOpen(false); props.onTheme(props.theme === 'light' ? 'dark' : 'light'); }}>
                   {props.theme === 'light' ? 'Oscuro' : 'Claro'}
@@ -1339,6 +1447,7 @@ function SettingsModal(props: {
   onSignOut: () => Promise<void>;
   onSaveConfig: (configText: string) => Promise<void>;
   onClearConfig: () => Promise<void>;
+  onRecovery: () => void;
   onExportAll: () => void;
 }) {
   const configured = Boolean(resolveFirebaseConfig());
@@ -1511,6 +1620,7 @@ function SettingsModal(props: {
         )}
 
         <div className="modal-actions">
+          <button className="text-btn" onClick={props.onRecovery}>Papelera y respaldos</button>
           <button className="text-btn" onClick={props.onExportAll}>Exportar .zip</button>
           <button className="text-btn" onClick={props.onClose}>Cerrar</button>
         </div>

@@ -9,6 +9,7 @@ try {
   await import('./drafts-and-capture.mjs');
   await import('./session.mjs');
   await import('./writing.mjs');
+  await import('./recovery.mjs');
   await import('./endurance.mjs');
   await import('./typing.mjs');
 } finally {

@@ -77,6 +77,7 @@ export interface FirebaseSyncSnapshot {
 }
 
 export interface FirebaseSyncHost {
+  preserveRemote?: (note: CloudNote) => Promise<void>;
   getSnapshot: () => FirebaseSyncSnapshot;
   applyRemote: (payload: {
     notes: Note[];
@@ -606,6 +607,17 @@ export class FirebaseSyncEngine {
     dictionary: PersonalDictionary | null = null,
   ): Promise<void> {
     if (!this.db) return;
+    // Archive a divergent remote version before an upload replaces it.
+    if (this.host.preserveRemote && notes.length) {
+      const local = new Map(this.host.getSnapshot().notes.map(n=>[n.id,n]));
+      for (const note of notes) {
+        const remote = this.remoteNotes.get(note.id);
+        if (remote && (remote.body !== note.body || remote.title !== note.title || remote.folder !== note.folder) &&
+            remote.updated !== local.get(note.id)?.lastSyncedUpdated) {
+          await this.host.preserveRemote(remote);
+        }
+      }
+    }
     const committedNoteIds = notes.map((note) => note.id);
     const committedFolderPaths = folders.map((folder) => folder.path);
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];

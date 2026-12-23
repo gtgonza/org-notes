@@ -519,6 +519,8 @@ describe('FirebaseSyncEngine realtime sync', () => {
         dirty: true,
       }),
     ];
+    const preserve = vi.fn(async (_note: CloudNote) => {});
+    host.preserveRemote = preserve;
     engine.notifyNoteEdit('inbox');
 
     fake.notes.set('inbox', {
@@ -536,6 +538,7 @@ describe('FirebaseSyncEngine realtime sync', () => {
     await vi.waitFor(() => {
       expect(fake.notes.get('inbox')?.data.body).toContain('estoy escribiendo');
     }, { timeout: 2000 });
+    expect(preserve).toHaveBeenCalledWith(expect.objectContaining({body:expect.stringContaining('otro dispositivo')}));
     engine.stop();
   });
 

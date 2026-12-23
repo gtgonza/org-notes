@@ -14,7 +14,7 @@ const FOLDERS = 'folders';
 let active: IDBDatabase | undefined;
 let opening: Promise<IDBDatabase> | undefined;
 
-function openDb(): Promise<IDBDatabase> {
+export function openDb(): Promise<IDBDatabase> {
   if (active) return Promise.resolve(active);
   if (opening) return opening;
   opening = new Promise<IDBDatabase>((resolve, reject) => {
@@ -43,10 +43,10 @@ function openDb(): Promise<IDBDatabase> {
   return opening;
 }
 
-function txDone(tx: IDBTransaction): Promise<void> {
+export function txDone(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = e => reject((e.target as IDBRequest).error ?? tx.error);
     tx.onabort = () => reject(tx.error);
   });
 }
@@ -71,6 +71,11 @@ export async function deleteNoteRecord(id: string): Promise<void> {
 export async function saveNote(note: Note): Promise<void> {
   const db = active ?? await openDb();
   const tx = db.transaction(NOTES, 'readwrite');
+  const old = tx.objectStore(NOTES).get(note.id);
+  old.onsuccess = () => {
+    if (old.result && changedContent(old.result,note))
+      void keepVersion(old.result,'Edición').catch(reportStorageError);
+  };
   tx.objectStore(NOTES).put(normalizeNote(note));
   const done = txDone(tx);
   tx.commit?.();
@@ -200,5 +205,91 @@ export function saveWorkspaceUpdated(updated: string): void {
     localStorage.setItem(WORKSPACE_UPDATED_KEY, updated);
   } catch {
     // Ignore storage failures in private mode.
+  }
+}
+
+export type Reason = 'Edición'|'Nube'|'Antes de sincronizar'|'Antes de restaurar'|'Organización';
+export interface Revision {
+  note: Pick<Note,'id'|'body'|'folder'|'title'|'updated'>;
+  reason: Reason;
+  time: number;
+}
+
+export function reportStorageError(error: unknown) {
+  console.error(error);
+  window.dispatchEvent(new Event('org-notes-storage-error'));
+}
+
+export function changedContent(a: Note,b: Note) {
+  return a.body !== b.body || a.folder !== b.folder || a.title !== b.title || a.deleted !== b.deleted;
+}
+
+function revisionRange(id: string) {
+  return IDBKeyRange.bound(['revision',id],['revision',id,[]]);
+}
+
+export async function keepVersion({id,body,folder,title,updated}: Revision['note'], reason: Reason) {
+  const db = active ?? await openDb();
+  const tx = db.transaction(META,'readwrite');
+  const store = tx.objectStore(META);
+  const keys = store.getAllKeys(revisionRange(id));
+  keys.onsuccess = () => {
+    const previous = keys.result.at(-1) as [string,string,number,string,string] | undefined;
+    const time = Date.now();
+    if (previous && reason === 'Edición' && previous[3] === reason && time-previous[2] < 300000) return;
+    if (keys.result.some(key => (key as string[])[3] === reason && (key as string[])[4] === updated)) return;
+    store.put({note:{id,body,folder,title,updated},reason,time},['revision',id,time,reason,updated]);
+    for (const key of keys.result.slice(0,Math.max(0,keys.result.length-49))) store.delete(key);
+  };
+  await txDone(tx);
+}
+
+export async function versions(id: string): Promise<Revision[]> {
+  const db = await openDb();
+  // Wait for the save queued when opening the menu. Its success handler
+  // enqueues the revision separately so a quota error cannot abort typing.
+  const pending = db.transaction(NOTES);
+  pending.objectStore(NOTES).getKey(id);
+  await txDone(pending);
+  const tx = db.transaction(META);
+  const rows = tx.objectStore(META).getAll(revisionRange(id));
+  await txDone(tx);
+  return rows.result.reverse();
+}
+
+export function preserveChanges(before: Note[], after: Note[], reason: Reason) {
+  const byId = new Map(before.map(n=>[n.id,n]));
+  for (const next of after) {
+    const old = byId.get(next.id);
+    if (old && changedContent(old,next)) void keepVersion(old,reason).catch(reportStorageError);
+  }
+}
+
+// Both stores change together or neither does. Refuse to overwrite another
+// tab's committed edits while a restore confirmation was open.
+export async function commitRecovery(before: Note[], notes: Note[], folders: Folder[], previousFolders: Folder[]) {
+  const db = await openDb();
+  const tx = db.transaction([NOTES,FOLDERS],'readwrite');
+  const stored = tx.objectStore(NOTES);
+  const dirs = tx.objectStore(FOLDERS);
+  const read = stored.getAll();
+  const paths = dirs.getAll();
+  let stale = false;
+  paths.onsuccess = () => {
+    const expected = new Map(before.map(n=>[n.id,n]));
+    const expectedFolders = new Map(previousFolders.map(f=>[f.path,f]));
+    if (read.result.length !== expected.size || paths.result.length !== expectedFolders.size ||
+        read.result.some(n => !expected.has(n.id) || changedContent(expected.get(n.id)!,n)) ||
+        paths.result.some(f => expectedFolders.get(f.path)?.deleted !== f.deleted)) {
+      stale = true;
+      tx.abort();
+      return;
+    }
+    for (const n of notes) if (n !== expected.get(n.id)) stored.put(n);
+    for (const f of folders) if (f !== expectedFolders.get(f.path)) dirs.put(f);
+  };
+  try { await txDone(tx); } catch (error) {
+    if (stale) throw new Error('La biblioteca cambió. Recarga y revisa los datos antes de restaurar.');
+    throw error;
   }
 }

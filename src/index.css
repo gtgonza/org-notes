@@ -2863,3 +2863,32 @@ html.dark .quiet-filter-trigger::after,
 }
 .formula-options button.active, .formula-options button:hover { background: var(--active); }
 .formula-panel small { color:var(--muted); font: .75rem var(--sans); white-space:pre-wrap; }
+
+/* On-demand recovery dialog uses the same theme as the note menus. */
+.overlay.recovery { padding-top: 6vh; z-index: 90; }
+.recovery .modal { width: min(43rem,100%); max-height: 88dvh; font-size: .91rem; }
+.recovery fieldset { padding: 0; border: 0; margin: 0; min-width: 0; }
+.recovery p, .recovery small { color: var(--muted); line-height: 1.5; }
+.recovery p.rec-warning, .recovery [role=status] { color: var(--accent); }
+.rec-head, .rec-copy, .rec-tabs, .rec-controls {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .55rem;
+  margin: .55rem 0; overflow-wrap: anywhere;
+}
+.rec-head { justify-content: space-between; }
+.rec-head h3 { margin: 0; }
+.rec-tabs, .rec-copy { border-bottom: 1px solid var(--line); padding-bottom: .6rem; }
+.rec-tabs [aria-pressed=true] { background: var(--accent-soft); color: var(--accent); }
+.rec-copy > div { flex: 1 1 11rem; }
+.recovery select, .recovery input:not([type=checkbox]) {
+  max-width: 100%; background: var(--paper); color: var(--ink); font: inherit;
+  padding: .4rem; border: 1px solid var(--line); border-radius: .45rem;
+}
+.recovery label { max-width: 100%; }
+.rec-choice { width: 100%; }
+.recovery pre {
+  max-height: 38dvh; overflow: auto; padding: .7rem; white-space: pre-wrap;
+  overflow-wrap: anywhere; background: var(--paper); font: .82rem/1.55 var(--mono);
+}
+.recovery pre span { display: block; }
+.recovery .removed { color: var(--danger); background: color-mix(in srgb,var(--danger) 10%,transparent); }
+.recovery .added { color: var(--ok); background: color-mix(in srgb,var(--ok) 10%,transparent); }
