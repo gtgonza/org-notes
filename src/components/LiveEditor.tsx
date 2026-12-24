@@ -1,3 +1,5 @@
+import { dateHistory, datesInText } from '../lib/recentDates';
+import { taskTyping } from '../lib/taskInput';
 import { HighlightSearch, NoteSearch, type SearchProps } from './NoteSearch';
 import { BlockIdentity, identifyBlocks } from '../lib/blockIds';
 import { createEditorBuffer, type BodyEdit } from '../lib/editorBuffer';
@@ -13,18 +15,18 @@ import type { GlobalFold, Note } from '../types';
 import { dateQueryAt, filterDateShortcuts, todayIso } from '../lib/dates';
 import { externalBodyTransaction, shouldApplyExternalBody } from '../lib/editorSync';
 import { editorKey } from '../lib/editorKey';
-import { markdownToDoc, type MdNode } from '../lib/liveMarkdown';
+import { editorDocument } from '../lib/liveTokens';
+import type { MdNode } from '../lib/liveMarkdown';
 import { editorSnapshot } from '../lib/editorSnapshot';
 import { editorClipboard } from '../lib/editorPaste';
 import { sectionColor, sectionLabel } from '../lib/folderUi';
 import { suggestNotes, wikilinkQueryAt } from '../lib/wikilinks';
 import {
   BlockMath,
-  DueDateMark,
   FoldExtension,
   InlineMath,
   OrgHeading,
-  TagMark,
+  LiveTokens,
   WikiLinkNode,
   refreshFoldPlugin,
   foldPluginKey,
@@ -38,6 +40,7 @@ function textBeforeCursor({state}: {state:EditorState}) {
 
 export function LiveEditor(props: SearchProps & {
   toolbar:HTMLElement|null;
+  dateKey:string;
   body: string;
   onFormulaConflict: (body: string) => void;
   notes: Note[];
@@ -53,6 +56,8 @@ export function LiveEditor(props: SearchProps & {
   onTag: (tag: string) => void;
 }) {
   const [project] = useState(createEditorBuffer);
+  const [recentDates]=useState(()=>dateHistory(props.dateKey));
+  const dateMenu=useRef<HTMLDivElement>(null);
   const lastEmitted = useRef<{body:string;blockIds?:string}>({body:props.body,blockIds:props.blockIds});
   const applyingExternal = useRef(false);
   const foldRef = useRef({ folded: props.folded, globalFold: props.globalFold });
@@ -98,8 +103,7 @@ export function LiveEditor(props: SearchProps & {
       OrgHeading.configure({ levels: [1, 2, 3, 4, 5, 6] }),
       TaskList,
       TaskItem.configure({ nested: true }),
-      TagMark,
-      DueDateMark,
+      LiveTokens,
       WikiLinkNode(handlersRef.current),
       InlineMath,
       BlockMath,
@@ -110,8 +114,9 @@ export function LiveEditor(props: SearchProps & {
   );
 
   // The editor is keyed by note id. Only parse initial content once per mount.
-  const [initialDoc] = useState(() => identifyBlocks(markdownToDoc(props.body),props.blockIds));
+  const [initialDoc] = useState(() => identifyBlocks(editorDocument(props.body),props.blockIds));
   const clipboard = useMemo(editorClipboard, []);
+  const handleTextInput = useMemo(taskTyping, []);
   const editor = useEditor({
     immediatelyRender: true,
     extensions,
@@ -168,6 +173,7 @@ export function LiveEditor(props: SearchProps & {
         }
         return formulaShortcut(view, event) || editorKey(view, event, props);
       },
+      handleTextInput,
       ...clipboard,
     },
     onTransaction: ({editor:current,transaction}) => {
@@ -181,6 +187,11 @@ export function LiveEditor(props: SearchProps & {
     },
     onUpdate: ({ editor: current, transaction }) => {
       if (applyingExternal.current) return;
+      const before=textBeforeCursor(current);
+      if(/\d{2}$/.test(before) && /[-/]/.test(before) && !current.isActive('code') && !current.isActive('codeBlock')) {
+        const iso=datesInText(before.slice(-14)).at(-1);
+        if(iso) recentDates.remember(iso);
+      }
       const edit = project(current.state.doc,transaction);
       lastEmitted.current = edit;
       props.onBody(edit);
@@ -189,7 +200,7 @@ export function LiveEditor(props: SearchProps & {
       setWikiIndex(0);
       setDateIndex(0);
       if (keyStateRef.current.wikiOpen || keyStateRef.current.dateOpen ||
-          /@|\[\[/.test(textBeforeCursor(current))) setTick(value => value + 1);
+          /@|\[\[/.test(before)) setTick(value => value + 1);
     },
     onSelectionUpdate: ({ editor: current }) => {
       const keys = keyStateRef.current;
@@ -210,7 +221,7 @@ export function LiveEditor(props: SearchProps & {
     }
     applyingExternal.current = true;
     try {
-      const doc = editor.schema.nodeFromJSON(identifyBlocks(markdownToDoc(incoming),props.blockIds));
+      const doc = editor.schema.nodeFromJSON(identifyBlocks(editorDocument(incoming),props.blockIds));
       const tr = externalBodyTransaction(editor.state, doc);
       if (tr) editor.view.dispatch(tr);
       lastEmitted.current = {body:incoming,blockIds:props.blockIds};
@@ -249,9 +260,10 @@ export function LiveEditor(props: SearchProps & {
   const query = wikiDismissed ? null : wikilinkQueryAt(before, before.length);
   const suggestions = query ? suggestNotes(query.query, props.notes) : [];
   const dateQuery = dateDismissed || query ? null : dateQueryAt(before, before.length);
-  const dateOptions = dateQuery ? filterDateShortcuts(dateQuery.query) : [];
-  const wikiOpen = Boolean(query && suggestions.length > 0);
   const dateOpen = Boolean(dateQuery);
+  const recent=useMemo(()=>dateOpen && editor ? recentDates.options(editor.state.doc) : [],[dateOpen,editor,recentDates]);
+  const dateOptions = dateQuery ? filterDateShortcuts(dateQuery.query,todayIso(),recent) : [];
+  const wikiOpen = Boolean(query && suggestions.length > 0);
   keyStateRef.current = {
     wikiOpen,
     dateOpen,
@@ -264,18 +276,28 @@ export function LiveEditor(props: SearchProps & {
     dateQuery,
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!editor || (!wikiOpen && !dateOpen)) return;
     const coords = editor.view.coordsAtPos(editor.state.selection.from);
     const wrap = editor.view.dom.closest('.live-editor-wrap');
     const box = wrap instanceof HTMLElement ? wrap.getBoundingClientRect() : editor.view.dom.getBoundingClientRect();
-    const popupHeight = 220;
-    const openUp = coords.bottom + popupHeight > window.innerHeight - 12;
+    const popupHeight = dateMenu.current?.offsetHeight ?? 220;
+    const openUp = coords.bottom + popupHeight > window.innerHeight - 12 && coords.top > window.innerHeight-coords.bottom;
+    const top=openUp ? coords.top-popupHeight-6 : coords.bottom+6;
     setPopover({
-      top: openUp ? coords.top - box.top - popupHeight - 6 : coords.bottom - box.top + 6,
+      top: Math.max(8,Math.min(top,window.innerHeight-popupHeight-8)) - box.top,
       left: Math.min(Math.max(0, coords.left - box.left), Math.max(0, box.width - 240)),
     });
-  }, [editor, wikiOpen, dateOpen, tick]);
+  }, [editor, wikiOpen, dateOpen, tick, pickingDate, dateOptions.length]);
+
+  useLayoutEffect(()=>{
+    const menu=dateMenu.current;
+    const active=menu?.querySelector<HTMLElement>('button.active');
+    if(!menu || !active) return;
+    if(active.offsetTop<menu.scrollTop) menu.scrollTop=active.offsetTop;
+    const bottom=active.offsetTop+active.offsetHeight;
+    if(bottom>menu.scrollTop+menu.clientHeight) menu.scrollTop=bottom-menu.clientHeight;
+  },[dateIndex,dateOpen]);
 
   const replaceBefore = (length: number, insert: string | MdNode) => {
     if (!editor) return;
@@ -299,6 +321,7 @@ export function LiveEditor(props: SearchProps & {
 
   const applyDueDate = (iso: string) => {
     if (!dateQuery) return;
+    recentDates.remember(iso);
     replaceBefore(dateQuery.query.length + 1, `@${iso} `);
     setDateIndex(0);
     setPickingDate(false);
@@ -335,16 +358,20 @@ export function LiveEditor(props: SearchProps & {
         </div>
       )}
       {dateOpen && (
-        <div className="suggest suggest-pop date-pop" role="listbox" aria-label="Fecha" style={{ top: popover.top, left: popover.left }}>
+        <div ref={dateMenu} className="suggest suggest-pop date-pop" role="listbox" aria-label="Fecha" style={{ top: popover.top, left: popover.left }}>
           {dateOptions.map((option, optionIndex) => (
             <button
-              key={option.id}
+              key={option.id+option.iso}
+              data-recent={option.id==='recent'?option.iso:undefined}
               type="button"
               className={optionIndex === dateIndex ? 'active' : ''}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => applyDueDate(option.iso)}
             >
+              {option.id==='recent' && dateOptions[optionIndex-1]?.id!=='recent' &&
+                <small className="recent-dates-label">Recientes en esta nota</small>}
               {option.label}
+              {option.id==='recent' && <small className="recent-iso">{option.iso}</small>}
             </button>
           ))}
           <button

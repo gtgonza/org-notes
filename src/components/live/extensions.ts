@@ -1,6 +1,7 @@
+import { tokenPlugin } from '../../lib/liveTokens';
 import { remapFoldedLines } from '../../lib/blockIds';
 import { runCommand } from '../../lib/editorCommands';
-import { Extension, Mark, Node, mergeAttributes, InputRule } from '@tiptap/core';
+import { Extension, Node, mergeAttributes, InputRule } from '@tiptap/core';
 import { mathNodeView, dismissFormula } from './formula';
 import Heading from '@tiptap/extension-heading';
 import { Plugin, PluginKey, Selection } from '@tiptap/pm/state';
@@ -57,32 +58,9 @@ export const OrgHeading = Heading.extend({
   },
 });
 
-export const TagMark = Mark.create({
-  name: 'tag',
-  inclusive: false,
-  addAttributes() {
-    return { tag: { default: '' } };
-  },
-  parseHTML() {
-    return [{ tag: 'span[data-tag]' }];
-  },
-  renderHTML({ HTMLAttributes }) {
-    return ['span', mergeAttributes(HTMLAttributes, { class: 'tag', 'data-tag': HTMLAttributes.tag }), 0];
-  },
-});
-
-export const DueDateMark = Mark.create({
-  name: 'dueDate',
-  inclusive: false,
-  addAttributes() {
-    return { iso: { default: '' } };
-  },
-  parseHTML() {
-    return [{ tag: 'span[data-due]' }];
-  },
-  renderHTML({ HTMLAttributes }) {
-    return ['span', mergeAttributes(HTMLAttributes, { class: 'due-inline', 'data-due': HTMLAttributes.iso }), 0];
-  },
+export const LiveTokens = Extension.create({
+  name: 'liveTokens',
+  addProseMirrorPlugins: () => [tokenPlugin()],
 });
 
 export function WikiLinkNode(handlers: LiveEditorHandlers) {

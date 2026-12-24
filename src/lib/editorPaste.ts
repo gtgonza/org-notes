@@ -1,7 +1,8 @@
 import { Slice } from '@tiptap/pm/model';
 import { runCommand } from './editorCommands';
 import type { EditorProps } from '@tiptap/pm/view';
-import { docToMarkdown, markdownHasMath, markdownToDoc } from './liveMarkdown';
+import { editorDocument } from './liveTokens';
+import { docToMarkdown, markdownHasMath } from './liveMarkdown';
 import { looksLikeMarkdown, normalizePastedHTML, normalizePastedText } from './whitespace';
 
 // Keep tab separators, empty cells and decimal commas in a fenced block.
@@ -74,7 +75,7 @@ export function editorClipboard(): EditorProps {
         } else if (raw && (looksLikeMarkdown(raw) || markdownHasMath(raw) || /^\\\[[\s\S]+\\\]$/.test(raw.trim()))) {
           const clean = normalizePastedText(raw);
           const display = raw.trim().match(/^\\\[([\s\S]+)\\\]$/);
-          const parsed = schema.nodeFromJSON(markdownToDoc(display ? '$$\n'+display[1].trim()+'\n$$' : clean));
+          const parsed = schema.nodeFromJSON(editorDocument(display ? '$$\n'+display[1].trim()+'\n$$' : clean));
           if (parsed.childCount === 1 && parsed.firstChild?.type.name === 'paragraph') {
             tr.replaceSelection(new Slice(parsed.firstChild.content,0,0));
           } else tr.replaceSelection(new Slice(parsed.content,0,0));

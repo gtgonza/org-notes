@@ -1,7 +1,7 @@
 import type { Note, TagMatch } from '../types';
 import { scanProtectedRegions } from './scan';
 
-const TAG_RE = /(^|[\s([{"'])#([\p{L}\p{N}_/-]+)/gu;
+export const TAG_RE = /(^|[\s([{"'])#([\p{L}\p{N}_/-]+)/gu;
 
 export function extractTags(text: string): TagMatch[] {
   const mask = scanProtectedRegions(text);
@@ -11,13 +11,6 @@ export function extractTags(text: string): TagMatch[] {
   while ((match = re.exec(text))) {
     const hashIndex = match.index + match[1].length;
     if (mask[hashIndex]) continue;
-    const lineStart = text.lastIndexOf('\n', hashIndex - 1) + 1;
-    const linePrefix = text.slice(lineStart, hashIndex);
-    if (/^#{1,6}\s*$/.test(linePrefix) || /^#{1,6}$/.test(text.slice(lineStart, hashIndex + 1))) continue;
-    if (/^#{1,6}\s/.test(text.slice(lineStart))) {
-      // heading line: ignore the heading marker hashes, but allow tags later in the heading
-      if (hashIndex === lineStart) continue;
-    }
     tags.push({ tag: match[2], index: hashIndex });
   }
   return tags;

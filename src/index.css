@@ -2288,7 +2288,16 @@ html.dark .quiet-filter-trigger::after,
   color: var(--ink);
 }
 
-.date-pop { min-width: 12.5rem; }
+.date-pop { min-width: 13.5rem; max-height: min(23rem, 55dvh); overflow-y: auto; }
+.date-pop .recent-dates-label {
+  display: block;
+  color: var(--muted);
+  font-size: .76rem;
+  margin-bottom: .35rem;
+  border-top: 1px solid var(--hairline);
+  padding-top: .4rem;
+}
+.recent-iso { float: right; color: var(--muted); margin-left: .6rem; font-variant-numeric: tabular-nums; }
 
 .switcher-snippet {
   display: block;

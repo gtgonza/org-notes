@@ -143,6 +143,7 @@ export function NoteView(props: SearchProps & {
             onClearSearch={props.onClearSearch}
             onRevealSearch={props.onRevealSearch}
             key={note.id}
+            dateKey={JSON.stringify([note.id,note.created])}
             body={note.body}
             blockIds={note.blockIds}
             onFormulaConflict={props.onFormulaConflict}

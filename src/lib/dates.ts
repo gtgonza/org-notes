@@ -3,7 +3,7 @@ const AT_DATE_RE = /(^|[\s])@(\d{4}-\d{2}-\d{2})\b/;
 const DEADLINE_RE = /\bDEADLINE:\s*<(\d{4}-\d{2}-\d{2})(?:\s[^>]*)?>/i;
 const DATE_QUERY_RE = /^[\p{L}\d-]*$/u;
 
-export type DateShortcutId = 'today' | 'tomorrow' | 'wednesday';
+export type DateShortcutId = 'today' | 'tomorrow' | 'wednesday' | 'recent';
 
 export interface DateShortcut {
   id: DateShortcutId;
@@ -183,8 +183,12 @@ export function insertDueDateAt(
   return { text: next, cursor: start + token.length + spacer.length };
 }
 
-export function filterDateShortcuts(query: string, today = todayIso()): DateShortcut[] {
+export function filterDateShortcuts(query: string, today = todayIso(), recent:string[]=[]): DateShortcut[] {
   const shortcuts = dateShortcuts(today);
+  for(const iso of recent.slice(0,3)) {
+    if(isIsoDate(iso) && !shortcuts.some(item=>item.iso===iso))
+      shortcuts.push({id:'recent',iso,label:formatDueDate(iso,today)});
+  }
   const q = query.trim().toLocaleLowerCase('es-CL');
   if (!q) return shortcuts;
   if (/^\d/.test(q)) return shortcuts.filter((item) => item.iso.includes(q) || item.label.toLocaleLowerCase('es-CL').includes(q));
