@@ -1,3 +1,4 @@
+import { paragraphCut, inkChanges } from '../components/live/inlineInk';
 import {describe,expect,it,vi} from 'vitest';
 import {EditorState,TextSelection} from '@tiptap/pm/state';
 import {Schema} from '@tiptap/pm/model';
@@ -15,7 +16,7 @@ import {noteToCloud,cloudToNote,parseCloudNote} from './firestoreMerge';
 
 let nodes=schema.spec.nodes;
 nodes.forEach((type,spec)=>{
-  if(type!=='text') nodes=nodes.update(type,{...spec,attrs:{...spec.attrs,blockId:{default:null}}});
+  if(type!=='text') nodes=nodes.update(type,{...spec,attrs:{...spec.attrs,blockId:{default:null},...(type==='paragraph'?{paragraphIndent:{default:0}}:{})}});
 });
 const ids=new Schema({nodes,marks:schema.spec.marks});
 const doc=(md:string,layout?:string)=>ids.nodeFromJSON(identifyBlocks(markdownToDoc(md),layout));
@@ -106,4 +107,26 @@ describe('block identity',()=>{
     expect(next.selection.$head.parent.attrs.blockId).toBe(state.selection.$head.parent.attrs.blockId);
     expect(next.selection.anchor-next.selection.head).toBe(3);
   });
+});
+
+it('restores paragraph indentation including an empty line',()=>{
+  const layout='p0:1.~p1:2.p2';
+  expect(blockLayout(doc('Uno\n\nDos',layout))).toBe(layout);
+});
+
+it('moves the annotation once on a whole paragraph cut and paste, never on copy',()=>{
+  let state=setup('Origen\n\nOtro');
+  state=state.apply(state.tr.insert(state.doc.content.size,ids.nodes.paragraph.create()));
+  const target=state.doc.lastChild!.attrs.blockId;
+  const tracker=paragraphCut();
+  const raw=JSON.stringify([{over:{id:'p0',x:1,y:1,size:16,span:700},points:[20,30],width:2,color:'#225ac4'}]);
+  const cut=state.tr.delete(1,7).setMeta('uiEvent','cut');
+  state=state.apply(cut);
+  const next=inkChanges(cut.before,state.doc,raw,new Map(),false);
+  expect(tracker.apply(cut,state.doc,raw,next)).toBeUndefined();
+  const pos=state.doc.content.size-1;
+  const paste=state.tr.setSelection(TextSelection.create(state.doc,pos)).insertText('Origen').setMeta('paste',true);
+  const restored=tracker.apply(paste,paste.doc,undefined,undefined);
+  expect(JSON.parse(restored!)[0].over.id).toBe(target);
+  expect(tracker.apply(paste,paste.doc,undefined,undefined)).toBeUndefined();
 });

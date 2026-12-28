@@ -17,6 +17,8 @@ Las notas se guardan en este navegador. No hace falta configurar nada para empez
 
 Toca el lápiz para escribir directamente encima de la nota con el Apple Pencil. Usa **Mover** para desplazarte, **Borrar** para quitar trazos y **Listo** para volver al teclado. Las marcas siguen al párrafo, aunque pueden desalinearse si cambia la distribución del texto. Al exportar a Markdown, se incluyen como imágenes junto al texto.
 
+**Mover** permite tocar un párrafo y subirlo, bajarlo, cambiar su sangría o eliminarlo junto con las anotaciones. Deshacer recupera el texto y los trazos. Si cortas un párrafo completo y lo pegas en una línea vacía dentro de la misma nota, las marcas lo acompañan. Con teclado usa Alt + ↑ o ↓ para mover y Tab para aumentar la sangría de un párrafo.
+
 Para agregar un dibujo independiente coloca el cursor y elige el lápiz y **Insertar hoja**. El dibujo queda dentro del texto o la lista y sigue su sangría. Tócalo para editarlo. Las flechas ajustan su sangría y la cruz lo elimina. También puedes borrar el dibujo con Retroceso o como parte de una selección y recuperarlo con Deshacer. Los trazos se guardan automáticamente y se incluyen como SVG al exportar a Markdown. **Listo** vuelve al texto. Para sincronizar, actualiza la app en todos los dispositivos e inicia sesión con la misma cuenta. Evita editar la misma nota simultáneamente en dos equipos. Si se alcanza el límite de tamaño, continúa en una nota nueva.
 
 ## Publicar en GitHub Pages
@@ -64,7 +66,7 @@ También puedes exportar una nota en `.md` o todas en un `.zip`. El `.zip` conse
 - `Cmd/Ctrl+Enter` TODO / DONE
 - La nota se edita en un único editor Markdown en vivo: títulos, listas, casillas, enlaces `[[...]]` y ecuaciones se ven mientras escribes
 - `Tab` pliega un encabezado; en una lista, indenta el ítem
-- `Shift+Tab` cicla Panorama → Contenido → Todo; en una lista, quita indentación
+- `Shift+Tab` cicla Panorama → Contenido → Todo; en una lista o párrafo con sangría, quita un nivel
 - `Enter` continúa viñetas, casillas y listas numeradas; en un ítem vacío indentado, sale un nivel; en un ítem vacío de primer nivel, sale de la lista
 - `Backspace` al inicio de un ítem indentado quita un nivel
 - El menú `...` incluye Ortografía, Exportar y el tamaño de texto

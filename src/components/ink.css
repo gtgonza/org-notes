@@ -65,3 +65,7 @@
 @media (any-pointer:coarse) { .ink-actions {opacity:1;pointer-events:auto} }
 
 html.dark .direct-ink, :root[data-theme="dark"] .direct-ink {filter:invert(1) hue-rotate(180deg)}
+
+.direct-ink[data-move=true] {pointer-events:auto; touch-action:pan-y pinch-zoom; cursor:pointer}
+.direct-tools .organize-row {border-bottom:1px solid var(--line)}
+.direct-tools .organize-row span {width:auto; height:auto; color:var(--muted); padding-inline:8px}

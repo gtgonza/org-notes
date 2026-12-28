@@ -64,3 +64,10 @@ test('overlays and legacy sheets stay separate',()=>{
   expect(noteToMarkdown({...note,ink:raw}).match(/<svg /g)).toHaveLength(2);
   expect(()=>decodeInk(JSON.stringify([{...line,over:{...over,span:0}}]))).toThrow();
 });
+
+test('a change of paragraph order or indentation matters even if the text is identical',()=>{
+  const original={...note,body:'Igual\n\nIgual',blockIds:'p0.p1'};
+  const remote=noteToCloud(original);
+  expect(notesEqual({...original,blockIds:'p1.p0'},remote)).toBe(false);
+  expect(notesEqual({...original,blockIds:'p0.p1:1'},remote)).toBe(false);
+});

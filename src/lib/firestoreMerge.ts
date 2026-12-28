@@ -179,11 +179,12 @@ export function parseCloudWorkspace(data: Record<string, unknown> | undefined): 
   };
 }
 
-export function notesEqual(a: Pick<Note, 'slug' | 'title' | 'body' | 'ink' | 'folder' | 'deleted'>, b: CloudNote): boolean {
+export function notesEqual(a: Pick<Note, 'slug' | 'title' | 'body' | 'ink' | 'blockIds' | 'folder' | 'deleted'>, b: CloudNote): boolean {
   return (
     a.slug === b.slug &&
     a.title === b.title &&
     a.body === b.body && a.ink === b.ink &&
+    (a.blockIds===b.blockIds || (!a.ink && !a.blockIds?.includes(':') && !b.blockIds?.includes(':'))) &&
     normalizeFolder(a.folder) === normalizeFolder(b.folder) &&
     Boolean(a.deleted) === Boolean(b.deleted)
   );

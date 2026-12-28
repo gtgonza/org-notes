@@ -31,7 +31,20 @@ export function runCommand(view:EditorView, command:EditorCommand, actions?:Part
     case 'enter': return enterListItem(state,dispatch);
     case 'delete': return joinListForward(state,dispatch);
     case 'backspace': return outdentOnBackspace(state,dispatch);
-    case 'move': return moveListItems(state,dispatch,command.direction);
+    case 'move': {
+      if (selectionInListItem(state)) return moveListItems(state,dispatch,command.direction);
+      const {$to,anchor,head}=state.selection;
+      if ($from.depth!==1 || !$from.sameParent($to) || $from.parent.type.name!=='paragraph') return false;
+      const i=$from.index(0);
+      const other=state.doc.maybeChild(i+command.direction);
+      if (!other || (command.direction<0 && i===1 && other.type.name==='heading' && other.attrs.level===1)) return false;
+      const delta=other.nodeSize*command.direction;
+      const start=$from.before(1)+Math.min(0,delta);
+      const pair=command.direction<0?[$from.parent,other]:[other,$from.parent];
+      const tr=state.tr.replaceWith(start,start+other.nodeSize+$from.parent.nodeSize,pair);
+      dispatch(tr.setSelection(TextSelection.create(tr.doc,anchor+delta,head+delta)).scrollIntoView());
+      return true;
+    }
     case 'skipFormula': {
       const neighbor=command.direction>0 ? $from.nodeAfter : $from.nodeBefore;
       if (!empty || neighbor?.type.name!=='inlineMath') return false;
@@ -56,7 +69,14 @@ export function runCommand(view:EditorView, command:EditorCommand, actions?:Part
       return true;
     case 'indent':
     case 'outdent':
-      if (!selectionInListItem(state)) return false;
+      if (!selectionInListItem(state)) {
+        if ($from.depth!==1 || $from.parent.type.name!=='paragraph' || !$from.sameParent(state.selection.$to)) return false;
+        const level=$from.parent.attrs.paragraphIndent??0;
+        const next=Math.min(6,Math.max(0,level+(command.type==='indent'?1:-1)));
+        if (next===level) return false;
+        dispatch(state.tr.setNodeAttribute($from.before(),'paragraphIndent',next));
+        return true;
+      }
       (command.type==='indent'?indentListItems:outdentListItems)(state,dispatch);
       return true;
     case 'cycleFold':

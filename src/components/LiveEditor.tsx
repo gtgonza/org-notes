@@ -1,6 +1,7 @@
+import { isHistoryTransaction } from '@tiptap/pm/history';
 import { createPortal } from 'react-dom';
 import { InkPad, type InkProps } from './InkPad';
-import { inlineInk, inkChanges, inkDocument, moveInkWithText, sheetKey } from './live/inlineInk';
+import { inlineInk, inkChanges, inkDocument, paragraphCut, moveInkWithText, sheetKey } from './live/inlineInk';
 import { useTagCompletion } from './useTagCompletion';
 import { dateHistory, datesInText } from '../lib/recentDates';
 import { taskTyping } from '../lib/taskInput';
@@ -100,6 +101,7 @@ export function LiveEditor(props: SearchProps & InkProps & {
   const [popover, setPopover] = useState({ top: 0, left: 0 });
   const [tick, setTick] = useState(0);
 
+  const [cut]=useState(paragraphCut);
   const deletedInk=useRef(new Map<string,Stroke[]>());
   const ink=useRef(props.note.ink);
   const openInk=useRef<(id:string)=>void>(()=>{});
@@ -210,9 +212,11 @@ export function LiveEditor(props: SearchProps & InkProps & {
       const edit = project(current.state.doc,transaction);
       lastEmitted.current = edit;
       props.onBody(edit);
-      const nextInk=isInlineEdit(transaction)
+      let nextInk=isInlineEdit(transaction)
         ? moveInkWithText(transaction,ink.current)
-        : inkChanges(transaction.before,current.state.doc,ink.current,deletedInk.current);
+        : inkChanges(transaction.before,current.state.doc,ink.current,deletedInk.current,isHistoryTransaction(transaction));
+      if (isHistoryTransaction(transaction)) cut.clear();
+      else nextInk=cut.apply(transaction,current.state.doc,ink.current,nextInk);
       if (nextInk!==ink.current) {
         ink.current=nextInk;
         props.onInk(nextInk,edit.blockIds);
@@ -269,7 +273,11 @@ export function LiveEditor(props: SearchProps & InkProps & {
       handlersRef.current.onTag(tag.dataset.tag);
     };
     editor.view.dom.addEventListener('click', onClick);
-    return () => editor.view.dom.removeEventListener('click', onClick);
+    editor.view.dom.addEventListener('copy',cut.clear);
+    return () => {
+      editor.view.dom.removeEventListener('click', onClick);
+      editor.view.dom.removeEventListener('copy',cut.clear);
+    };
   }, [editor]);
 
   useEffect(() => {

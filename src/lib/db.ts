@@ -221,7 +221,8 @@ export function reportStorageError(error: unknown) {
 }
 
 export function changedContent(a: Note,b: Note) {
-  return a.ink !== b.ink || a.body !== b.body || a.folder !== b.folder || a.title !== b.title || a.deleted !== b.deleted;
+  return (a.blockIds!==b.blockIds && Boolean(a.ink || b.ink || a.blockIds?.includes(':') || b.blockIds?.includes(':'))) ||
+    a.ink !== b.ink || a.body !== b.body || a.folder !== b.folder || a.title !== b.title || a.deleted !== b.deleted;
 }
 
 function revisionRange(id: string) {

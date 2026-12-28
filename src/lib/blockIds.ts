@@ -18,6 +18,9 @@ function fresh(prefix:string) {
 
 export function identifyBlocks(doc:MdNode, layout?:string): MdNode {
   const ids = typeof layout==='string' ? layout.split('.') : [];
+  // Paragraph indentation travels with the stable ID, including empty lines.
+  const indents=ids.map(token=>Number(token.match(/:([1-6])$/)?.[1]??0));
+  ids.forEach((token,i)=>{if(indents[i]) ids[i]=token.slice(0,-2)});
   const used = new Set<string>();
   let index = 0;
   function visit(node:MdNode) {
@@ -27,7 +30,7 @@ export function identifyBlocks(doc:MdNode, layout?:string): MdNode {
       const id = candidate?.startsWith(kind) && valid.test(candidate) && !used.has(candidate)
         ? candidate : layout ? fresh(kind) : kind + index.toString(36);
       used.add(id);
-      node.attrs = {...node.attrs,blockId:id};
+      node.attrs = {...node.attrs,blockId:id,...(kind==="p" && indents[index]?{paragraphIndent:indents[index]}:{})};
       index++;
     }
     node.content?.forEach(visit);
@@ -64,7 +67,8 @@ export function blockLayout(doc:ProseNode) {
   doc.descendants((n,_pos,parent)=>{
     if (!kinds.has(n.type.name)) return;
     const blank=parent===doc && n.type.name==='paragraph' && !n.content.size;
-    ids.push((blank ? '~' : '') + n.attrs.blockId);
+    const level=n.attrs.paragraphIndent;
+    ids.push((blank ? '~' : '') + n.attrs.blockId + (level ? ':'+level : ''));
   });
   const result = ids.join('.');
   layouts.set(doc,result);
@@ -73,13 +77,27 @@ export function blockLayout(doc:ProseNode) {
 
 // Splits, input rules and pasted fragments may create missing or duplicate IDs.
 // Keep the surviving node's ID and assign new ones in the same undo event.
-function repair(state:EditorState) {
+function repair(state:EditorState,old:EditorState) {
   const used = new Set<string>();
   const tr = state.tr;
+  // Enter at the very start inserts a blank line above existing text.
+  // Give the surviving text its original ID, not the new empty paragraph.
+  const from=old.selection.$from;
+  const at=state.selection.$from;
+  const preserve=old.selection.empty && from.parentOffset===0 && from.parent.type.name==='paragraph' &&
+    from.parent.content.size && from.parent.content.eq(at.parent.content) && at.parent.type.name==='paragraph' &&
+    at.before()===from.before()+2 &&
+    state.doc.nodeAt(from.before())?.attrs.blockId===from.parent.attrs.blockId &&
+    !state.doc.nodeAt(from.before())?.content.size;
   state.doc.descendants((node,pos)=>{
     const kind = kinds.get(node.type.name);
     if (!kind) return;
     let id = node.attrs.blockId as string | null;
+    if (preserve && pos===from.before()) id=null;
+    if (preserve && pos===at.before()) {
+      id=from.parent.attrs.blockId;
+      tr.setNodeAttribute(pos,'blockId',id);
+    }
     if (!id || !id.startsWith(kind) || used.has(id) || !valid.test(id)) {
       id = fresh(kind);
       tr.setNodeAttribute(pos,'blockId',id);
@@ -98,7 +116,7 @@ export function identityPlugin() {
         if (cached !== undefined) layouts.set(state.doc,cached);
         return null;
       }
-      return repair(state);
+      return repair(state,old);
     },
   });
 }
@@ -106,7 +124,10 @@ export function identityPlugin() {
 export const BlockIdentity = Extension.create({
   name:'blockIdentity',
   addGlobalAttributes() {
-    return [{types:[...kinds.keys()], attributes:{blockId:{
+    return [{types:['paragraph'],attributes:{paragraphIndent:{
+      default:0,parseHTML:()=>0,renderHTML:attrs=>attrs.paragraphIndent
+        ? {'data-indent':attrs.paragraphIndent,style:'margin-inline-start:min('+Number(attrs.paragraphIndent)*1.5+'em,55%)'} : {},
+    }}},{types:[...kinds.keys()], attributes:{blockId:{
       default:null,keepOnSplit:false,parseHTML:()=>null,
       renderHTML:attrs=>attrs.blockId ? {'data-block-id':attrs.blockId} : {},
     }}}];

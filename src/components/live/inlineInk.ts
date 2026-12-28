@@ -7,12 +7,13 @@ import { editorDocument } from '../../lib/liveTokens';
 import type { MdNode } from '../../lib/liveMarkdown';
 
 function keys(doc:ProseNode) {
-  const sheets=new Set<string>(), blocks=new Set<string>();
+  const sheets=new Set<string>(), blocks=new Set<string>(), empty=new Set<string>();
   doc.descendants(n=>{
     if (n.type.name==='inkSheet') sheets.add(n.attrs.key);
     if (n.attrs.blockId) blocks.add(n.attrs.blockId);
+    if (n.isTextblock && !n.content.size) empty.add(n.attrs.blockId);
   });
-  return {sheets,blocks};
+  return {sheets,blocks,empty};
 }
 
 export function moveInkWithText(tr:Transaction,raw?:string) {
@@ -36,9 +37,47 @@ export function moveInkWithText(tr:Transaction,raw?:string) {
   return changed?JSON.stringify(lines):raw;
 }
 
+// Only move annotations on a whole-paragraph cut followed by a paste into
+// an empty paragraph in this editor. Never place note data on the clipboard.
+export function paragraphCut() {
+  let pending:{text:string;marks:Stroke[]}|undefined;
+  function clear() { pending=undefined }
+  function apply(tr:Transaction,after:ProseNode,original:string|undefined,raw?:string) {
+    if (tr.getMeta('uiEvent')==='cut') {
+      clear();
+      if (!original || original===raw) return raw;
+      const next=keys(after);
+      const deleted:ProseNode[]=[];
+      tr.before.descendants(node=>{
+        const id=node.attrs.blockId;
+        if (node.isTextblock && node.textContent && (next.empty.has(id) || !next.blocks.has(id))) deleted.push(node);
+      });
+      if (deleted.length===1) {
+        const node=deleted[0];
+        const marks=decodeInk(original).filter(s=>s.over?.id===node.attrs.blockId);
+        if (marks.length) pending={text:node.textContent,marks};
+      }
+    } else if (pending && tr.getMeta('paste')) {
+      const cut=pending;
+      clear();
+      const target=after.resolve(tr.selection.from).parent;
+      if (target.type.name!=='paragraph' || target.textContent!==cut.text) return raw;
+      const id=target.attrs.blockId;
+      let empty=false;
+      tr.before.descendants(n=>{if(n.attrs.blockId===id && !n.content.size) empty=true});
+      if (!empty) return raw;
+      const lines=decodeInk(raw);
+      if (lines.some(line=>line.over?.id===id)) return raw;
+      return JSON.stringify([...lines,...cut.marks.map(line=>({...line,over:{...line.over!,id}}))]);
+    }
+    return raw;
+  }
+  return {clear,apply};
+}
+
 // Keep deleted data only in the editor's undo session, never in the active
 // note. A restored node brings its strokes back along with its text.
-export function inkChanges(before:ProseNode, after:ProseNode, raw:string|undefined, undo:Map<string,Stroke[]>) {
+export function inkChanges(before:ProseNode, after:ProseNode, raw:string|undefined, undo:Map<string,Stroke[]>, history:boolean) {
   if (!raw && !undo.size) return raw;
   const old=keys(before), next=keys(after);
   const removed=new Map<string,Stroke[]>();
@@ -47,7 +86,8 @@ export function inkChanges(before:ProseNode, after:ProseNode, raw:string|undefin
   const kept=lines.filter(s=>{
     const id=s.over?.id??s.anchor??'';
     const type=s.over?'blocks':'sheets';
-    if (!old[type].has(id) || next[type].has(id)) return true;
+    const cleared=s.over && next.empty.has(id) && !old.empty.has(id);
+    if (!old[type].has(id) || (next[type].has(id) && !cleared)) return true;
     const k=type+':'+id;
     if (!removed.has(k)) removed.set(k,[]);
     removed.get(k)!.push(s);
@@ -56,7 +96,8 @@ export function inkChanges(before:ProseNode, after:ProseNode, raw:string|undefin
   for (const [k,v] of removed) undo.set(k,v);
   for (const type of ['blocks','sheets'] as const) for (const id of next[type]) {
     const k=type+':'+id;
-    if (!old[type].has(id) && undo.has(k)) {
+    const restored=type==='blocks' && old.empty.has(id) && !next.empty.has(id);
+    if (history && (!old[type].has(id) || restored) && undo.has(k)) {
       kept.push(...undo.get(k)!);
       undo.delete(k);
     }

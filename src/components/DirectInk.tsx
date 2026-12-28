@@ -1,3 +1,6 @@
+import { TextSelection } from '@tiptap/pm/state';
+import { undo, redo, undoDepth, redoDepth } from '@tiptap/pm/history';
+import { runCommand, type EditorCommand } from '../lib/editorCommands';
 import type { Editor } from '@tiptap/core';
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
@@ -77,6 +80,9 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
   const [placed,setPlaced]=useState<Placed[]>([]);
   const [preview,setPreview]=useState<Drag|null>(null);
   const [tool,setTool]=useState('Lápiz');
+  const moving=enabled && tool==='Mover';
+  const [target,pick]=useState('');
+  const [outline,setOutline]=useState<{x:number;y:number;width:number;height:number}|null>(null);
   const [color,setColor]=useState(colors[1]);
   const [width,setWidth]=useState(2);
   const [warning,warn]=useState('');
@@ -90,7 +96,13 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
     if (!visible || !host || !lines || !svg.current) return;
     let frame=0;
     function refresh(){
-      if (svg.current && !editor.isDestroyed && lines) setPlaced(project(editor,svg.current,lines));
+      if (!svg.current || editor.isDestroyed || !lines) return;
+      setPlaced(project(editor,svg.current,lines));
+      if (moving) {
+        const box=svg.current.getBoundingClientRect();
+        const rect=target && blocks(editor).get(target)?.rect;
+        setOutline(rect && rect.width ? {x:rect.left-box.left,y:rect.top-box.top,width:rect.width,height:rect.height}:null);
+      }
     }
     function schedule(){cancelAnimationFrame(frame);frame=requestAnimationFrame(refresh)}
     const resize=new ResizeObserver(schedule);
@@ -105,7 +117,25 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
       document.fonts.removeEventListener('loadingdone',schedule);
       cancelAnimationFrame(frame);
     };
-  },[editor,host,lines,visible]);
+  },[editor,host,lines,visible,moving,target]);
+
+  function organize(action:EditorCommand|'remove') {
+    const block=blocks(editor).get(target);
+    if (!block) return;
+    const {view}=editor;
+    const pos=block.pos;
+    if (view.state.doc.nodeAt(pos)?.type.name!=='paragraph') return;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,pos+1)));
+    if (action==='remove') {
+      const {tr,selection:{$from}}=view.state;
+      // Never remove a parent item's nested notes along with its paragraph.
+      if ($from.depth===1) tr.delete(pos,$from.after());
+      else if (['listItem','taskItem'].includes($from.node(-1).type.name) && $from.node(-1).childCount===1)
+        tr.delete($from.before(-1),$from.after(-1));
+      else tr.delete($from.start(),$from.end());
+      runCommand(view,{type:'commit',transaction:tr});
+    } else runCommand(view,action);
+  }
 
   function save(raw:Snapshot,before:Snapshot[],after:Snapshot[]) {
     const layout=blockLayout(editor.state.doc);
@@ -139,7 +169,7 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
   }
 
   function start(e:PointerEvent<SVGSVGElement>) {
-    if (!enabled || !lines || drag.current || e.pointerType==='touch' || e.button!==0) return;
+    if (moving || !enabled || !lines || drag.current || e.pointerType==='touch' || e.button!==0) return;
     e.preventDefault();
     const over=origin(editor,e.currentTarget,e.clientX,e.clientY);
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -166,23 +196,41 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
   if (!host || !visible) return null;
   return createPortal(<>
     <svg ref={svg} className="direct-ink" data-active={enabled && tool!=='Mover'} aria-label="Anotaciones sobre el texto"
+      data-move={moving} onClick={e=>{
+        if (!moving) return;
+        const id=origin(editor,e.currentTarget,e.clientX,e.clientY).id;
+        pick(id.startsWith('p')?id:'');
+      }}
       fill="none" strokeLinecap="round" strokeLinejoin="round"
       onPointerDown={start} onPointerMove={sample} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
+      {moving && outline && <rect {...outline} rx={5} stroke="#3275be" fill="#3275be" fillOpacity=".08"/>}
       {preview?.erase?saved.filter((_,i)=>!preview.removed.has(placed[i].line)):saved}
       {preview?.line.points.length ? <path d={path(preview.line.points)} stroke={preview.line.color}
         strokeWidth={preview.line.width} opacity={preview.line.width===24 ? .3 : 1}/> : null}
     </svg>
     {enabled && <div className="direct-tools">
       {(!lines || warning) && <div role="alert">{warning||'No se pudieron leer los trazos.'}</div>}
+      {moving && <div className="ink-row organize-row">
+        {!outline ? <span>Toca un párrafo para moverlo o cambiar su sangría.</span> : <>
+          <button aria-label="Subir párrafo" onClick={()=>organize({type:'move',direction:-1})}>↑ Subir</button>
+          <button aria-label="Bajar párrafo" onClick={()=>organize({type:'move',direction:1})}>↓ Bajar</button>
+          <button aria-label="Reducir sangría" onClick={()=>organize({type:'outdent'})}>← Sangría</button>
+          <button aria-label="Aumentar sangría" onClick={()=>organize({type:'indent'})}>Sangría →</button>
+          <button onClick={()=>organize('remove')}>Eliminar párrafo</button>
+        </>}
+        <button disabled={!undoDepth(editor.state)} onClick={()=>undo(editor.state,editor.view.dispatch)}>Deshacer</button>
+        <button disabled={!redoDepth(editor.state)} onClick={()=>redo(editor.state,editor.view.dispatch)}>Rehacer</button>
+      </div>}
       <div className="ink-row">
         {['Lápiz','Resaltar','Borrar','Mover'].map(t=><button key={t} aria-pressed={tool===t} onClick={()=>setTool(t)}>{t}</button>)}
-        {colors.map((c,i)=><button key={c} aria-label={['Negro','Azul','Rojo','Verde'][i]} aria-pressed={color===c}
+        {!moving && <>{colors.map((c,i)=><button key={c} aria-label={['Negro','Azul','Rojo','Verde'][i]} aria-pressed={color===c}
           onClick={()=>{setColor(c);if(tool!=='Resaltar')setTool('Lápiz')}}><span style={{background:c}}/></button>)}
         <select aria-label="Grosor" value={width} onChange={e=>{setWidth(+e.target.value);setTool('Lápiz')}}>
           <option value="2">Fino</option><option value="4">Medio</option><option value="7">Grueso</option>
         </select>
         <button aria-label="Deshacer" disabled={!past.length} onClick={()=>save(past.at(-1),past.slice(0,-1),[...future,note.ink])}>↶</button>
         <button aria-label="Rehacer" disabled={!future.length} onClick={()=>save(future.at(-1),[...past,note.ink],future.slice(0,-1))}>↷</button>
+        </>}
         <button onClick={sheet}>Insertar hoja</button>
         <button className="ink-done" onClick={close}>Listo</button>
       </div>

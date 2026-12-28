@@ -943,7 +943,7 @@ function sameNotes(a: Note[], b: Note[]): boolean {
     const local = map.get(note.id);
     return Boolean(
       local &&
-        local.ink === note.ink && local.body === note.body &&
+        local.ink === note.ink && local.blockIds === note.blockIds && local.body === note.body &&
         local.title === note.title &&
         local.folder === note.folder &&
         local.slug === note.slug &&
