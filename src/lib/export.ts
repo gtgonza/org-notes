@@ -1,6 +1,6 @@
 import { identifyBlocks } from './blockIds';
 import { markdownToDoc, docToMarkdown, type MdNode } from './liveMarkdown';
-import { inkGroups, inkSvg } from './ink';
+import { decodeInk, inkGroups, inkSvg, type Stroke } from './ink';
 import JSZip from 'jszip';
 import type { Note } from '../types';
 import { serializeNoteFile } from './frontmatter';
@@ -11,7 +11,32 @@ import { filenameForSlug } from './slug';
 function withInk(note:Note) {
   if (!note.ink) return note.body;
   const groups=inkGroups(note.ink);
-  if (groups.size===1 && groups.has('')) return note.body+'\n\n'+inkSvg(note.ink)+'\n';
+  const embedded=new Map<string,string>();
+  for (const [token,key] of note.body.matchAll(/<!--ink:([a-z0-9_-]*):[0-6]-->/g)) {
+    const lines=groups.get(key);
+    if (lines) embedded.set(token,inkSvg(JSON.stringify(lines)));
+  }
+  for (const key of embedded.keys()) groups.delete(key.split(':')[1]);
+  function render(text:string) {
+    return text.replace(/<!--ink:([a-z0-9_-]*):[0-6]-->/g,token=>embedded.get(token)??'');
+  }
+  const overlays=new Map<string,Stroke[]>();
+  for (const line of decodeInk(note.ink)) {
+    if (!line.over) continue;
+    const id=line.over.id;
+    if (!overlays.has(id)) overlays.set(id,[]);
+    overlays.get(id)!.push(line);
+  }
+  // Markdown readers do not share the editor's layout. Preserve annotations
+  // as a separate illustration next to the paragraph they belong to.
+  function illustration(lines:Stroke[]) {
+    let top=Infinity;
+    for (const s of lines) for (let i=1;i<s.points.length;i+=2) top=Math.min(top,s.points[i]);
+    return inkSvg(JSON.stringify(lines.map(s=>({...s,points:s.points.map((n,i)=>
+      i%2?n-top+18:n*1000/s.over!.span)}))));
+  }
+  if (!overlays.size && !groups.size) return render(note.body);
+  if (!embedded.size && !overlays.size && groups.size===1 && groups.has('')) return note.body+'\n\n'+inkSvg(note.ink)+'\n';
   const blocks=identifyBlocks(markdownToDoc(note.body),note.blockIds).content??[];
   const parts:string[]=[];
   let content:MdNode[]=[];
@@ -29,10 +54,17 @@ function withInk(note:Note) {
       groups.delete(id);
     }
     content.push(node);
+    const marks=overlays.get(id);
+    if (marks) {
+      flush();
+      parts.push(illustration(marks));
+      overlays.delete(id);
+    }
   }
   flush();
+  for (const lines of overlays.values()) parts.push(illustration(lines));
   for (const lines of groups.values()) parts.push(inkSvg(JSON.stringify(lines)));
-  return parts.join('\n\n')+'\n';
+  return render(parts.join('\n\n'))+'\n';
 }
 
 export function noteToMarkdown(note: Note): string {

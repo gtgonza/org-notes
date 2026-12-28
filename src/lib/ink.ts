@@ -1,11 +1,14 @@
-export type Stroke = { anchor?:string; color: string; width: number; points: number[] };
+export type InkOrigin = { id:string; x:number; y:number; size:number; span:number; offset?:number };
+export type Stroke = { over?:InkOrigin; anchor?:string; color: string; width: number; points: number[] };
 export const colors = ['#202b3c','#225ac4','#bc3447','#127763'];
 export const pageWidth = 1000;
 
 export function decodeInk(raw?: string): Stroke[] {
   if (!raw) return [];
   const lines: Stroke[] = JSON.parse(raw);
-  if (!Array.isArray(lines) || !lines.every(s => (s.anchor===undefined || typeof s.anchor==="string") && colors.includes(s.color) &&
+  if (!Array.isArray(lines) || !lines.every(s => (!s.over || (typeof s.over.id==='string' &&
+    [s.over.x,s.over.y,s.over.size,s.over.span].every(Number.isFinite) && s.over.size>0 && s.over.span>0 &&
+    (s.over.offset===undefined || Number.isSafeInteger(s.over.offset)))) && (s.anchor===undefined || typeof s.anchor==="string") && colors.includes(s.color) &&
     [2,4,7,24].includes(s.width) && Array.isArray(s.points) && s.points.length >= 2 &&
     s.points.length % 2 === 0 && s.points.every(Number.isFinite))) throw Error('Trazos inválidos');
   return lines;
@@ -47,6 +50,7 @@ export function inkSvg(raw:string) {
 export function inkGroups(raw?:string) {
   const groups=new Map<string,Stroke[]>();
   for (const line of decodeInk(raw)) {
+    if (line.over) continue;
     const key=line.anchor??'';
     if (!groups.has(key)) groups.set(key,[]);
     groups.get(key)!.push(line);

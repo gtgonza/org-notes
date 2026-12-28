@@ -1,3 +1,6 @@
+import { inkDocument } from '../components/live/inlineInk';
+import { docToMarkdown, roundTripMarkdown } from './liveMarkdown';
+import { inkGroups } from './ink';
 import { expect, test } from 'vitest';
 import { createNote } from './notes';
 import { bottom, colors, decodeInk, hits, inkSvg } from './ink';
@@ -33,4 +36,31 @@ test('export keeps text between drawings and retains drawings with missing ancho
   const ink=JSON.stringify(['p1','p2','p3'].map(anchor=>({...line,anchor})));
   const result=noteToMarkdown({...note,ink,body:'# Inicio\n\nEntre dibujos\n\nFinal',blockIds:'h0.p1.p2'});
   expect(result.match(/<svg |Entre dibujos|Final/g)).toEqual(['<svg ','Entre dibujos','<svg ','Final','<svg ']);
+});
+
+test('old sheets migrate once and preserve the next paragraph',()=>{
+  const raw=JSON.stringify([{...line,anchor:'p1'}]);
+  const layout='h0.p1';
+  const migrated=docToMarkdown(inkDocument('# Inicio\n\nTexto',layout,raw));
+  expect(migrated).toContain('<!--ink:p1:0-->Texto');
+  expect(docToMarkdown(inkDocument(migrated,layout,raw))).toBe(migrated);
+  const legacy=docToMarkdown(inkDocument('# Inicio',undefined,ink));
+  expect(legacy).toContain('<!--ink::0-->');
+});
+
+test('nested drawings retain their indentation and export without internal tokens',()=>{
+  const body='# Inicio\n\n- Padre\n  - Hijo<!--ink:s123:2-->Final\n';
+  const raw=JSON.stringify([{...line,anchor:'s123'}]);
+  expect(roundTripMarkdown(body)).toContain('  - Hijo<!--ink:s123:2-->Final');
+  const md=noteToMarkdown({...note,body,ink:raw});
+  expect(md).toContain('  - Hijo<svg');
+  expect(md).not.toContain('<!--ink:');
+});
+
+test('overlays and legacy sheets stay separate',()=>{
+  const over={id:'p1',x:0,y:0,size:16,span:600};
+  const raw=JSON.stringify([line,{...line,over}]);
+  expect(inkGroups(raw).get('')).toEqual([line]);
+  expect(noteToMarkdown({...note,ink:raw}).match(/<svg /g)).toHaveLength(2);
+  expect(()=>decodeInk(JSON.stringify([{...line,over:{...over,span:0}}]))).toThrow();
 });

@@ -485,6 +485,13 @@ function consumeInlineToken(
 ): number {
   const slice = text.slice(cursor, limit);
 
+  if (slice.startsWith('<!--ink:')) {
+    const match=/^<!--ink:([a-z0-9_-]{0,48}):([0-6])-->/.exec(slice);
+    if (match) {
+      nodes.push({type:'inkSheet',attrs:{key:match[1],indent:Number(match[2])}});
+      return cursor+match[0].length;
+    }
+  }
   if (slice.startsWith('\\*')) {
     pushText('*');
     return cursor + 2;
@@ -571,6 +578,7 @@ function consumeInlineToken(
     const ahead = text.slice(cursor + next, limit);
     if (
       ch === '`' ||
+      (ch==='<' && ahead.startsWith('<!--ink:')) ||
       ch === '[' ||
       ch === '*' ||
       (ch === '\\' && text[cursor + next + 1] === '*') ||
@@ -706,6 +714,7 @@ function serializeInline(content?: MdNode[]): string {
 }
 
 function serializeInlineNode(node: MdNode): string {
+  if (node.type==='inkSheet') return '<!--ink:'+String(node.attrs?.key??'')+':'+Number(node.attrs?.indent??0)+'-->';
   if (node.type === 'wikiLink') {
     const target = String(node.attrs?.target ?? '');
     const heading = node.attrs?.heading ? `#${String(node.attrs.heading)}` : '';

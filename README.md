@@ -15,9 +15,9 @@ Las notas se guardan en este navegador. No hace falta configurar nada para empez
 
 ## Escritura a mano en iPad
 
-Abre una nota y toca el lápiz de la barra superior. Escribe con Apple Pencil o activa **Dibujar con dedo**. **Mover** permite recorrer la hoja con el dedo. Vuelve a **Lápiz** para seguir escribiendo. La hoja crece hacia abajo. **Borrar** quita trazos completos. El papel y el zoom son opciones de visualización durante la sesión.
+Toca el lápiz para escribir directamente encima de la nota con el Apple Pencil. Usa **Mover** para desplazarte, **Borrar** para quitar trazos y **Listo** para volver al teclado. Las marcas siguen al párrafo, aunque pueden desalinearse si cambia la distribución del texto. Al exportar a Markdown, se incluyen como imágenes junto al texto.
 
-La escritura se ve directamente entre los párrafos. Coloca el cursor y toca el lápiz para insertar otro bloque. Toca un dibujo para editarlo. Las hojas anteriores aparecen al final de la nota. Si eliminas el párrafo asociado, el dibujo pasa al final. Los trazos se guardan automáticamente y se incluyen como SVG al exportar a Markdown. **Listo** vuelve al texto. Para sincronizar, actualiza la app en todos los dispositivos e inicia sesión con la misma cuenta. Evita editar la misma nota simultáneamente en dos equipos. Si se alcanza el límite de tamaño, continúa en una nota nueva.
+Para agregar un dibujo independiente coloca el cursor y elige el lápiz y **Insertar hoja**. El dibujo queda dentro del texto o la lista y sigue su sangría. Tócalo para editarlo. Las flechas ajustan su sangría y la cruz lo elimina. También puedes borrar el dibujo con Retroceso o como parte de una selección y recuperarlo con Deshacer. Los trazos se guardan automáticamente y se incluyen como SVG al exportar a Markdown. **Listo** vuelve al texto. Para sincronizar, actualiza la app en todos los dispositivos e inicia sesión con la misma cuenta. Evita editar la misma nota simultáneamente en dos equipos. Si se alcanza el límite de tamaño, continúa en una nota nueva.
 
 ## Publicar en GitHub Pages
 

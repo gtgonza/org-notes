@@ -1,5 +1,6 @@
 import type { Editor } from '@tiptap/core';
 import { blockLayout } from '../lib/blockIds';
+import { DirectInk } from './DirectInk';
 import { placeInk } from './live/inlineInk';
 import { useLayoutEffect, type RefObject, memo, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { Note } from '../types';
@@ -13,18 +14,23 @@ const Line = memo(({s}:{s:Stroke}) => <path stroke={s.color} strokeWidth={s.widt
   opacity={s.width===24 ? .25 : 1} d={path(s.points)} />);
 
 export function InkPad({note,onInk,editor,openInk}:Props) {
+  const [drawing,setDrawing]=useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const [open,setOpen]=useState(false);
   const key=useRef<string|null>(null);
+  const lastEmpty=useRef(false);
   function show(id:string|null) {
+    lastEmpty.current=false;
     key.current=id;
     setOpen(true);
     dialog.current?.showModal();
   }
   useLayoutEffect(()=>{openInk.current=show},[openInk]);
   return <>
-    <button className={'icon-btn ink-launch'+(note.ink?' has-ink':'')} title="Escribir a mano"
-      aria-label="Escribir a mano" onMouseDown={e=>e.preventDefault()} onClick={()=>show(null)}>
+    <DirectInk note={note} editor={editor} onInk={onInk} enabled={drawing}
+      close={()=>setDrawing(false)} sheet={()=>{setDrawing(false);show(null)}} />
+    <button aria-pressed={drawing} className={'icon-btn ink-launch'+(note.ink?' has-ink':'')} title="Escribir a mano"
+      aria-label="Escribir a mano" onMouseDown={e=>e.preventDefault()} onClick={()=>{editor.commands.blur();setDrawing(!drawing)}}>
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
         <path d="M3 21l1-5L17 3q1-1 2 0l2 2q1 1 0 2L8 20zM14 6l4 4M4 16l4 4"/>
       </svg>
@@ -32,15 +38,18 @@ export function InkPad({note,onInk,editor,openInk}:Props) {
     <dialog ref={dialog} className="ink-dialog" aria-label="Escritura a mano" onClose={()=>{
         setOpen(false);
         if (!editor.isDestroyed && key.current!==null) {
-          editor.state.doc.forEach((node,pos)=>{
-            if (node.attrs.blockId===key.current) editor.commands.focus(pos+1);
+          editor.state.doc.descendants((node,pos)=>{
+            if (node.type.name!=='inkSheet' || node.attrs.key!==key.current) return;
+            if (lastEmpty.current) editor.commands.deleteRange({from:pos,to:pos+1});
+            editor.commands.focus(lastEmpty.current?pos:pos+1);
           });
         }
       }}
       onKeyDown={e=>e.stopPropagation()}>
       {open && <Sheet note={note} anchor={key.current} onSave={lines=>{
         if (key.current===null) key.current=placeInk(editor);
-        const all=decodeInk(note.ink).filter(s=>(s.anchor??'')!==key.current);
+        lastEmpty.current=lines.length===0;
+        const all=decodeInk(note.ink).filter(s=>s.over || (s.anchor??'')!==key.current);
         for(const line of lines) all.push({...line,anchor:key.current});
         const raw=all.length?JSON.stringify(all):undefined;
         onInk(raw,blockLayout(editor.state.doc));
@@ -59,7 +68,7 @@ function Sheet({note,anchor,onSave,close}:{note:Note;anchor:string|null;onSave:(
   const [grid,setGrid]=useState('Líneas');
   const [warning,warn]=useState('');
   const [history,setHistory]=useState<{past:Stroke[][];future:Stroke[][];base?:string}>({past:[],future:[]});
-  const decoded=useMemo(()=>{try{return decodeInk(note.ink).filter(s=>(s.anchor??"")===anchor)}catch{return null}},[note.ink,anchor]);
+  const decoded=useMemo(()=>{try{return decodeInk(note.ink).filter(s=>!s.over && (s.anchor??"")===anchor)}catch{return null}},[note.ink,anchor]);
   const lines=decoded??[];
   const height=useMemo(()=>Math.max(1500,Math.ceil((bottom(lines)+650)/500)*500),[lines]);
   const savedLines=useMemo(()=>lines.map((s,i)=><Line key={i} s={s}/>),[lines]);

@@ -1,11 +1,11 @@
 import { createPortal } from 'react-dom';
 import { InkPad, type InkProps } from './InkPad';
-import { inlineInk } from './live/inlineInk';
+import { inlineInk, inkChanges, inkDocument, moveInkWithText, sheetKey } from './live/inlineInk';
 import { useTagCompletion } from './useTagCompletion';
 import { dateHistory, datesInText } from '../lib/recentDates';
 import { taskTyping } from '../lib/taskInput';
 import { HighlightSearch, NoteSearch, type SearchProps } from './NoteSearch';
-import { BlockIdentity, identifyBlocks } from '../lib/blockIds';
+import { BlockIdentity } from '../lib/blockIds';
 import { createEditorBuffer, type BodyEdit } from '../lib/editorBuffer';
 import type { EditorState } from '@tiptap/pm/state';
 import { formulaShortcut } from './live/formula';
@@ -19,9 +19,9 @@ import type { GlobalFold, Note } from '../types';
 import { dateQueryAt, filterDateShortcuts, todayIso } from '../lib/dates';
 import { externalBodyTransaction, shouldApplyExternalBody } from '../lib/editorSync';
 import { editorKey } from '../lib/editorKey';
-import { editorDocument } from '../lib/liveTokens';
+import type { Stroke } from '../lib/ink';
 import type { MdNode } from '../lib/liveMarkdown';
-import { editorSnapshot } from '../lib/editorSnapshot';
+import { editorSnapshot, isInlineEdit } from '../lib/editorSnapshot';
 import { editorClipboard } from '../lib/editorPaste';
 import { sectionColor, sectionLabel } from '../lib/folderUi';
 import { suggestNotes, wikilinkQueryAt } from '../lib/wikilinks';
@@ -100,6 +100,7 @@ export function LiveEditor(props: SearchProps & InkProps & {
   const [popover, setPopover] = useState({ top: 0, left: 0 });
   const [tick, setTick] = useState(0);
 
+  const deletedInk=useRef(new Map<string,Stroke[]>());
   const ink=useRef(props.note.ink);
   const openInk=useRef<(id:string)=>void>(()=>{});
   const extensions = useMemo(
@@ -125,7 +126,7 @@ export function LiveEditor(props: SearchProps & InkProps & {
   );
 
   // The editor is keyed by note id. Only parse initial content once per mount.
-  const [initialDoc] = useState(() => identifyBlocks(editorDocument(props.body),props.blockIds));
+  const [initialDoc] = useState(() => inkDocument(props.body,props.blockIds,props.note.ink));
   const clipboard = useMemo(editorClipboard, []);
   const handleTextInput = useMemo(taskTyping, []);
   const editor = useEditor({
@@ -183,6 +184,7 @@ export function LiveEditor(props: SearchProps & InkProps & {
           setPickingDate(false);
           return true;
         }
+        if (editor && !event.metaKey && !event.ctrlKey && sheetKey(editor,event.key,event.shiftKey)) return true;
         return formulaShortcut(view, event) || editorKey(view, event, props);
       },
       handleTextInput,
@@ -208,6 +210,14 @@ export function LiveEditor(props: SearchProps & InkProps & {
       const edit = project(current.state.doc,transaction);
       lastEmitted.current = edit;
       props.onBody(edit);
+      const nextInk=isInlineEdit(transaction)
+        ? moveInkWithText(transaction,ink.current)
+        : inkChanges(transaction.before,current.state.doc,ink.current,deletedInk.current);
+      if (nextInk!==ink.current) {
+        ink.current=nextInk;
+        props.onInk(nextInk,edit.blockIds);
+        current.view.dom.dispatchEvent(new Event('ink-refresh'));
+      }
       setWikiDismissed(false);
       setDateDismissed(false);
       setWikiIndex(0);
@@ -236,7 +246,7 @@ export function LiveEditor(props: SearchProps & InkProps & {
     }
     applyingExternal.current = true;
     try {
-      const doc = editor.schema.nodeFromJSON(identifyBlocks(editorDocument(incoming),props.blockIds));
+      const doc = editor.schema.nodeFromJSON(inkDocument(incoming,props.blockIds,props.note.ink));
       const tr = externalBodyTransaction(editor.state, doc);
       if (tr) editor.view.dispatch(tr);
       lastEmitted.current = {body:incoming,blockIds:props.blockIds};
@@ -273,7 +283,7 @@ export function LiveEditor(props: SearchProps & InkProps & {
   useLayoutEffect(()=>{
     if (!editor || ink.current===props.note.ink) return;
     ink.current=props.note.ink;
-    editor.view.dispatch(editor.state.tr.setMeta('addToHistory',false));
+    editor.view.dom.dispatchEvent(new Event('ink-refresh'));
   },[editor,props.note.ink]);
 
   const before = editor && editor.state.selection.empty && !editor.state.selection.$from.parent.type.spec.code
