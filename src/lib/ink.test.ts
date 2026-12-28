@@ -28,3 +28,9 @@ test('eraser intersects segments and dots, rejects malformed exports',()=>{
   expect(bottom(decodeInk(ink))).toBe(90);
   expect(()=>inkSvg(JSON.stringify([{...line,color:'"><script>'}]))).toThrow();
 });
+
+test('export keeps text between drawings and retains drawings with missing anchors',()=>{
+  const ink=JSON.stringify(['p1','p2','p3'].map(anchor=>({...line,anchor})));
+  const result=noteToMarkdown({...note,ink,body:'# Inicio\n\nEntre dibujos\n\nFinal',blockIds:'h0.p1.p2'});
+  expect(result.match(/<svg |Entre dibujos|Final/g)).toEqual(['<svg ','Entre dibujos','<svg ','Final','<svg ']);
+});

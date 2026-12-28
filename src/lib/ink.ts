@@ -1,11 +1,11 @@
-export type Stroke = { color: string; width: number; points: number[] };
+export type Stroke = { anchor?:string; color: string; width: number; points: number[] };
 export const colors = ['#202b3c','#225ac4','#bc3447','#127763'];
 export const pageWidth = 1000;
 
 export function decodeInk(raw?: string): Stroke[] {
   if (!raw) return [];
   const lines: Stroke[] = JSON.parse(raw);
-  if (!Array.isArray(lines) || !lines.every(s => colors.includes(s.color) &&
+  if (!Array.isArray(lines) || !lines.every(s => (s.anchor===undefined || typeof s.anchor==="string") && colors.includes(s.color) &&
     [2,4,7,24].includes(s.width) && Array.isArray(s.points) && s.points.length >= 2 &&
     s.points.length % 2 === 0 && s.points.every(Number.isFinite))) throw Error('Trazos inválidos');
   return lines;
@@ -42,4 +42,14 @@ export function inkSvg(raw:string) {
   const height=bottom(lines)+48;
   const strokes=lines.map(s=>`<path stroke="${s.color}" stroke-width="${s.width}" opacity="${s.width===24?0.25:1}" d="${path(s.points)}"/>`).join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pageWidth} ${height}" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect width="100%" height="100%" fill="white"/>${strokes}</svg>`;
+}
+
+export function inkGroups(raw?:string) {
+  const groups=new Map<string,Stroke[]>();
+  for (const line of decodeInk(raw)) {
+    const key=line.anchor??'';
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key)!.push(line);
+  }
+  return groups;
 }

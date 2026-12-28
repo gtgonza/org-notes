@@ -1,3 +1,6 @@
+import { createPortal } from 'react-dom';
+import { InkPad, type InkProps } from './InkPad';
+import { inlineInk } from './live/inlineInk';
 import { useTagCompletion } from './useTagCompletion';
 import { dateHistory, datesInText } from '../lib/recentDates';
 import { taskTyping } from '../lib/taskInput';
@@ -39,7 +42,8 @@ function textBeforeCursor({state}: {state:EditorState}) {
   return parent.textBetween(Math.max(0,parentOffset-120),parentOffset,'\n','\0');
 }
 
-export function LiveEditor(props: SearchProps & {
+export function LiveEditor(props: SearchProps & InkProps & {
+  pen:HTMLElement|null;
   toolbar:HTMLElement|null;
   dateKey:string;
   noteId:string;
@@ -96,9 +100,12 @@ export function LiveEditor(props: SearchProps & {
   const [popover, setPopover] = useState({ top: 0, left: 0 });
   const [tick, setTick] = useState(0);
 
+  const ink=useRef(props.note.ink);
+  const openInk=useRef<(id:string)=>void>(()=>{});
   const extensions = useMemo(
     () => [
       BlockIdentity,
+      inlineInk(()=>ink.current,id=>openInk.current(id)),
       HighlightSearch,
       StarterKit.configure({
         heading: false,
@@ -263,6 +270,12 @@ export function LiveEditor(props: SearchProps & {
     return () => dom.removeEventListener('formula-conflict',onConflict);
   },[editor,props.onFormulaConflict]);
 
+  useLayoutEffect(()=>{
+    if (!editor || ink.current===props.note.ink) return;
+    ink.current=props.note.ink;
+    editor.view.dispatch(editor.state.tr.setMeta('addToHistory',false));
+  },[editor,props.note.ink]);
+
   const before = editor && editor.state.selection.empty && !editor.state.selection.$from.parent.type.spec.code
     ? textBeforeCursor(editor) : '';
   const query = wikiDismissed ? null : wikilinkQueryAt(before, before.length);
@@ -343,6 +356,7 @@ export function LiveEditor(props: SearchProps & {
       {editor && props.searchText && <NoteSearch editor={editor} toolbar={props.toolbar} searchClose={props.searchClose}
         searchText={props.searchText} searchRequest={props.searchRequest}
         onClearSearch={props.onClearSearch} onRevealSearch={props.onRevealSearch} />}
+      {editor && props.pen && createPortal(<InkPad editor={editor} openInk={openInk} note={props.note} onInk={props.onInk}/>,props.pen)}
       <EditorContent editor={editor} />
       {wikiOpen && (
         <div className="suggest suggest-pop" role="listbox" aria-label="Notas" style={{ top: popover.top, left: popover.left }}>

@@ -1,4 +1,6 @@
-import { inkSvg } from './ink';
+import { identifyBlocks } from './blockIds';
+import { markdownToDoc, docToMarkdown, type MdNode } from './liveMarkdown';
+import { inkGroups, inkSvg } from './ink';
 import JSZip from 'jszip';
 import type { Note } from '../types';
 import { serializeNoteFile } from './frontmatter';
@@ -6,10 +8,37 @@ import { liveNotes } from './notes';
 import { notePath } from './paths';
 import { filenameForSlug } from './slug';
 
+function withInk(note:Note) {
+  if (!note.ink) return note.body;
+  const groups=inkGroups(note.ink);
+  if (groups.size===1 && groups.has('')) return note.body+'\n\n'+inkSvg(note.ink)+'\n';
+  const blocks=identifyBlocks(markdownToDoc(note.body),note.blockIds).content??[];
+  const parts:string[]=[];
+  let content:MdNode[]=[];
+  function flush() {
+    const text=docToMarkdown({type:'doc',content}).trimEnd();
+    if (text) parts.push(text);
+    content=[];
+  }
+  for (const node of blocks) {
+    const id=String(node.attrs?.blockId);
+    const lines=groups.get(id);
+    if (lines) {
+      flush();
+      parts.push(inkSvg(JSON.stringify(lines)));
+      groups.delete(id);
+    }
+    content.push(node);
+  }
+  flush();
+  for (const lines of groups.values()) parts.push(inkSvg(JSON.stringify(lines)));
+  return parts.join('\n\n')+'\n';
+}
+
 export function noteToMarkdown(note: Note): string {
   return serializeNoteFile(
     { title: note.title, created: note.created, updated: note.updated },
-    note.ink ? note.body + "\n\n" + inkSvg(note.ink) + "\n" : note.body,
+    withInk(note),
   );
 }
 

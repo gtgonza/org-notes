@@ -171,12 +171,12 @@ export function useNotePersistence({notesRef,setNotes,stageNote,engineRef,notify
   );
 
 
-  function updateInk(id:string, ink?:string) {
+  function updateInk(id:string, ink?:string, layout?:string) {
     const note = notesRef.current.find(n => n.id === id);
     if (!note || note.deleted || note.ink === ink) return;
     const drafts = loadDraftState();
     if (drafts.ids.includes(id)) saveDraftState(markDraftTouched(drafts,id));
-    persist({...note, ink, updated:nowIso(), dirty:true});
+    persist({...note, ink, blockIds:layout??note.blockIds, updated:nowIso(), dirty:true});
   }
 
   return {updateInk,persist,persistNow,flushPendingSave,discardEmptyDrafts,leaveUntouchedDraft,updateBody};

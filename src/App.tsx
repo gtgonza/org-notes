@@ -659,7 +659,7 @@ export default function App() {
               go({ kind: 'home' });
             }}
             onMenu={() => setDrawerOpen(true)}
-            onInk={(ink) => updateInk(current.id, ink)}
+            onInk={(ink,layout) => updateInk(current.id, ink, layout)}
             onBody={(body) => updateBody(current, body)}
             onToggleFold={(line) => {
               const next = { ...folds, [current.id]: toggleFoldedLine(folds[current.id] ?? [], line) };

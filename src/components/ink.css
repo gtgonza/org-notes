@@ -20,3 +20,12 @@
 .ink-scroll svg {display:block; max-width:none; height:auto; -webkit-touch-callout:none}
 .ink-layout [role=alert] {text-align:center; background:#ffe4d8; color:#822f17; padding:6px}
 @media(max-width:540px){.ink-row{padding:3px; font-size:13px}.ink-row button{padding:0 6px}.ink-row span{margin:auto}}
+
+.live-editor .inline-ink {
+  display:block; width:100%; padding:0; margin:.5em 0; border:0;
+  background:white; border-radius:6px; cursor:pointer; overflow:hidden;
+  user-select:none; -webkit-user-select:none; touch-action:manipulation;
+}
+.live-editor .inline-ink img { display:block; width:100%; height:auto; pointer-events:none }
+.live-editor .inline-ink:is(:hover,:focus-visible) { outline:1px solid var(--accent) }
+.live-editor .inline-ink:has(+ .is-folded-hidden) { display:none }

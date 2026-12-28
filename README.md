@@ -17,7 +17,7 @@ Las notas se guardan en este navegador. No hace falta configurar nada para empez
 
 Abre una nota y toca el lápiz de la barra superior. Escribe con Apple Pencil o activa **Dibujar con dedo**. **Mover** permite recorrer la hoja con el dedo. Vuelve a **Lápiz** para seguir escribiendo. La hoja crece hacia abajo. **Borrar** quita trazos completos. El papel y el zoom son opciones de visualización durante la sesión.
 
-Cada nota tiene su propia hoja. Los trazos se guardan automáticamente y se incluyen como SVG al exportar a Markdown. **Listo** vuelve al texto. Para sincronizar, actualiza la app en todos los dispositivos e inicia sesión con la misma cuenta. Evita editar la misma nota simultáneamente en dos equipos. Si se alcanza el límite de tamaño, continúa en una nota nueva.
+La escritura se ve directamente entre los párrafos. Coloca el cursor y toca el lápiz para insertar otro bloque. Toca un dibujo para editarlo. Las hojas anteriores aparecen al final de la nota. Si eliminas el párrafo asociado, el dibujo pasa al final. Los trazos se guardan automáticamente y se incluyen como SVG al exportar a Markdown. **Listo** vuelve al texto. Para sincronizar, actualiza la app en todos los dispositivos e inicia sesión con la misma cuenta. Evita editar la misma nota simultáneamente en dos equipos. Si se alcanza el límite de tamaño, continúa en una nota nueva.
 
 ## Publicar en GitHub Pages
 

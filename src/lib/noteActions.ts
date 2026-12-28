@@ -7,7 +7,7 @@ export function duplicateNote(note: Note, notes: Note[]): Note {
     ? note.body.replace(/^#\s+(?:(?:TODO|DONE)\s+)?(.+)$/m, `# ${title}`)
     : `# ${title}\n\n${note.body}`.replace(/\n*$/, '\n');
   const created = createNote(title, notes, body, note.folder);
-  return { ...created, ink:note.ink, title, body };
+  return { ...created, ink:note.ink, blockIds:note.blockIds, title, body };
 }
 
 export function softDeleteNote(note: Note, stamp = new Date().toISOString()): Note {

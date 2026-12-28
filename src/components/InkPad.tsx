@@ -1,31 +1,56 @@
-import { memo, useMemo, useRef, useState, type PointerEvent } from 'react';
+import type { Editor } from '@tiptap/core';
+import { blockLayout } from '../lib/blockIds';
+import { placeInk } from './live/inlineInk';
+import { useLayoutEffect, type RefObject, memo, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { Note } from '../types';
 import { bottom, colors, decodeInk, hits, pageWidth, path, type Stroke } from '../lib/ink';
 import './ink.css';
 
-type Props = { note: Note; onInk: (ink?:string)=>void };
+export type InkProps = { note: Note; onInk: (ink?:string,layout?:string)=>void };
+type Props=InkProps & {editor:Editor;openInk:RefObject<(id:string)=>void>};
 type Tool = 'Lápiz'|'Resaltar'|'Borrar'|'Mover';
 const Line = memo(({s}:{s:Stroke}) => <path stroke={s.color} strokeWidth={s.width}
   opacity={s.width===24 ? .25 : 1} d={path(s.points)} />);
 
-export function InkPad({note,onInk}:Props) {
+export function InkPad({note,onInk,editor,openInk}:Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open,setOpen]=useState(false);
+  const key=useRef<string|null>(null);
+  function show(id:string|null) {
+    key.current=id;
+    setOpen(true);
+    dialog.current?.showModal();
+  }
+  useLayoutEffect(()=>{openInk.current=show},[openInk]);
   return <>
     <button className={'icon-btn ink-launch'+(note.ink?' has-ink':'')} title="Escribir a mano"
-      aria-label="Escribir a mano" onClick={()=>{setOpen(true);dialog.current?.showModal()}}>
+      aria-label="Escribir a mano" onMouseDown={e=>e.preventDefault()} onClick={()=>show(null)}>
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
         <path d="M3 21l1-5L17 3q1-1 2 0l2 2q1 1 0 2L8 20zM14 6l4 4M4 16l4 4"/>
       </svg>
     </button>
-    <dialog ref={dialog} className="ink-dialog" aria-label="Escritura a mano" onClose={()=>setOpen(false)}
+    <dialog ref={dialog} className="ink-dialog" aria-label="Escritura a mano" onClose={()=>{
+        setOpen(false);
+        if (!editor.isDestroyed && key.current!==null) {
+          editor.state.doc.forEach((node,pos)=>{
+            if (node.attrs.blockId===key.current) editor.commands.focus(pos+1);
+          });
+        }
+      }}
       onKeyDown={e=>e.stopPropagation()}>
-      {open && <Sheet note={note} onInk={onInk} close={()=>dialog.current?.close()} />}
+      {open && <Sheet note={note} anchor={key.current} onSave={lines=>{
+        if (key.current===null) key.current=placeInk(editor);
+        const all=decodeInk(note.ink).filter(s=>(s.anchor??'')!==key.current);
+        for(const line of lines) all.push({...line,anchor:key.current});
+        const raw=all.length?JSON.stringify(all):undefined;
+        onInk(raw,blockLayout(editor.state.doc));
+        return raw;
+      }} close={()=>dialog.current?.close()} />}
     </dialog>
   </>;
 }
 
-function Sheet({note,onInk,close}:Props & {close:()=>void}) {
+function Sheet({note,anchor,onSave,close}:{note:Note;anchor:string|null;onSave:(lines:Stroke[])=>string|undefined;close:()=>void}) {
   const [tool,setTool]=useState<Tool>('Lápiz');
   const [color,setColor]=useState(colors[1]);
   const [width,setWidth]=useState(2);
@@ -34,7 +59,7 @@ function Sheet({note,onInk,close}:Props & {close:()=>void}) {
   const [grid,setGrid]=useState('Líneas');
   const [warning,warn]=useState('');
   const [history,setHistory]=useState<{past:Stroke[][];future:Stroke[][];base?:string}>({past:[],future:[]});
-  const decoded=useMemo(()=>{try{return decodeInk(note.ink)}catch{return null}},[note.ink]);
+  const decoded=useMemo(()=>{try{return decodeInk(note.ink).filter(s=>(s.anchor??"")===anchor)}catch{return null}},[note.ink,anchor]);
   const lines=decoded??[];
   const height=useMemo(()=>Math.max(1500,Math.ceil((bottom(lines)+650)/500)*500),[lines]);
   const savedLines=useMemo(()=>lines.map((s,i)=><Line key={i} s={s}/>),[lines]);
@@ -44,14 +69,14 @@ function Sheet({note,onInk,close}:Props & {close:()=>void}) {
   const future=history.base===note.ink?history.future:[];
 
   function save(next:Stroke[],before:Stroke[][],after:Stroke[][]) {
-    const raw=next.length?JSON.stringify(next):undefined;
-    if (raw && raw.length+new TextEncoder().encode(note.body).length>900000 && raw.length>(note.ink?.length??0)) {
+    const growth=JSON.stringify(next).length-JSON.stringify(lines).length;
+    if (growth>0 && (note.ink?.length??0)+growth+64+new TextEncoder().encode(note.body).length>900000) {
       warn('No se guardó el último trazo. La nota está llena. Continúa en una nota nueva.');
       return;
     }
     warn('');
+    const raw=onSave(next);
     setHistory({past:before.slice(-40),future:after,base:raw});
-    onInk(raw);
   }
 
   function sample(e:PointerEvent<SVGSVGElement>) {

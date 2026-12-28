@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GlobalFold, Note, Theme } from '../types';
 import { foldStatusLabel } from '../lib/fold';
 import { SectionPicker } from './SectionPicker';
-import { InkPad } from './InkPad';
+import type { InkProps } from './InkPad';
 import { LiveEditor } from './LiveEditor';
 import { FontSizeControl } from './FontSizeControl';
 import { SpellcheckPanel } from './SpellcheckPanel';
@@ -29,7 +29,7 @@ export function NoteView(props: SearchProps & {
   onGoToSection: (folder: string) => void;
   onBack: () => void;
   onMenu: () => void;
-  onInk: (ink?:string) => void;
+  onInk: InkProps['onInk'];
   onBody: (body: string | BodyEdit) => void;
   onToggleFold: (line: number) => void;
   onCycleFold: () => void;
@@ -42,6 +42,7 @@ export function NoteView(props: SearchProps & {
   onDelete: () => void;
 }) {
   const { note } = props;
+  const [pen,setPen]=useState<HTMLSpanElement|null>(null);
   const [toolbar,setToolbar]=useState<HTMLDivElement|null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [spellcheckOpen, setSpellcheckOpen] = useState(false);
@@ -95,7 +96,7 @@ export function NoteView(props: SearchProps & {
           />
         </div>
         <div className="toolbar">
-          <InkPad key={note.id} note={note} onInk={props.onInk} />
+          <span ref={setPen} style={{display:"contents"}} />
           <div ref={setToolbar} className="search-tools" />
           <button className="text-btn" onClick={props.onCycleFold} title={props.globalFold === 'all' && props.folded.length === 0 ? 'Contraer todo' : 'Cambiar plegado'}>
             {foldStatusLabel(props.globalFold, props.folded.length)}
@@ -140,6 +141,7 @@ export function NoteView(props: SearchProps & {
         <section className="pane">
           <LiveEditor
             toolbar={toolbar}
+            pen={pen} note={note} onInk={props.onInk}
             searchClose={props.searchClose}
             searchText={props.searchText}
             searchRequest={props.searchRequest}
