@@ -1,3 +1,4 @@
+import { attachPhrase, phrasePaths, type TextBlock as Block } from './live/phrase';
 import { TextSelection } from '@tiptap/pm/state';
 import { undo, redo, undoDepth, redoDepth } from '@tiptap/pm/history';
 import { runCommand, type EditorCommand } from '../lib/editorCommands';
@@ -9,8 +10,7 @@ import { colors, decodeInk, hits, path, type InkOrigin, type Stroke } from '../l
 import type { InkProps } from './InkPad';
 
 type Props=InkProps & { editor:Editor; enabled:boolean; close:()=>void; sheet:()=>void };
-type Block={id:string;pos:number;length:number;rect:DOMRect;size:number};
-type Placed={line:Stroke;dx:number;dy:number;scale:number};
+type Placed={line:Stroke;rendered:Stroke;dx:number;dy:number;scale:number};
 
 function blocks(editor:Editor) {
   const result=new Map<string,Block>();
@@ -59,6 +59,12 @@ function project(editor:Editor,svg:SVGSVGElement,lines:Stroke[]) {
   for (const line of lines) {
     const a=line.over;
     if (!a) continue;
+    if (a.phrase) {
+      for (const piece of phrasePaths(editor,box,map,line)) {
+        result.push({line,rendered:{...line,...piece},dx:0,dy:0,scale:1});
+      }
+      continue;
+    }
     const b=map.get(a.id);
     if (b && !b.rect.width) continue;
     const caret=b && b.length && a.offset!==undefined ?
@@ -66,7 +72,7 @@ function project(editor:Editor,svg:SVGSVGElement,lines:Stroke[]) {
     const scale=caret && b ? b.size/a.size : box.width/a.span;
     const dx=b ? (caret??b.rect).left-box.left-a.x*scale : 0;
     const dy=b ? (caret??b.rect).top-box.top-a.y*scale : 0;
-    result.push({line,dx,dy,scale});
+    result.push({line,rendered:line,dx,dy,scale});
   }
   return result;
 }
@@ -106,12 +112,15 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
     }
     function schedule(){cancelAnimationFrame(frame);frame=requestAnimationFrame(refresh)}
     const resize=new ResizeObserver(schedule);
+    const fontSize=new MutationObserver(schedule);
+    fontSize.observe(document.documentElement,{attributes:true,attributeFilter:['style']});
     resize.observe(host);
     resize.observe(editor.view.dom);
     editor.on('transaction',schedule);
     document.fonts.addEventListener('loadingdone',schedule);
     refresh();
     return ()=>{
+      fontSize.disconnect();
       resize.disconnect();
       editor.off('transaction',schedule);
       document.fonts.removeEventListener('loadingdone',schedule);
@@ -157,8 +166,8 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
       const x=Math.round(ev.clientX-box.left),y=Math.round(ev.clientY-box.top);
       if (x<0 || x>box.width || y<0 || y>box.height) continue;
       if (a.erase) {
-        for (const {line,dx,dy,scale} of placed) {
-          if (hits(line,(x-dx)/scale,(y-dy)/scale)) a.removed.add(line);
+        for (const {line,rendered,dx,dy,scale} of placed) {
+          if (hits(rendered,(x-dx)/scale,(y-dy)/scale)) a.removed.add(line);
         }
       } else {
         const pts=a.line.points;
@@ -186,11 +195,12 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
     setPreview(null);
     if (a.base!==note.ink) return warn('La nota cambió. Repite el último trazo.');
     if (a.erase?!a.removed.size:!a.line.points.length) return;
+    if (!a.erase) attachPhrase(editor,e.currentTarget.getBoundingClientRect(),blocks(editor),a.line);
     const next=a.erase?lines.filter(s=>!a.removed.has(s)):[...lines,a.line];
     save(next.length?JSON.stringify(next):undefined,[...past,note.ink],[]);
   }
 
-  const saved=useMemo(()=>placed.map(({line,dx,dy,scale},i)=>
+  const saved=useMemo(()=>placed.map(({rendered:line,dx,dy,scale},i)=>
     <path key={i} transform={`translate(${dx} ${dy}) scale(${scale})`} stroke={line.color}
       strokeWidth={line.width} opacity={line.width===24 ? .3 : 1} d={path(line.points)}/>),[placed]);
   if (!host || !visible) return null;

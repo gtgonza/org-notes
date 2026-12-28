@@ -15,11 +15,15 @@ Las notas se guardan en este navegador. No hace falta configurar nada para empez
 
 ## Escritura a mano en iPad
 
-Toca el lápiz para escribir directamente encima de la nota con el Apple Pencil. Usa **Mover** para desplazarte, **Borrar** para quitar trazos y **Listo** para volver al teclado. Las marcas siguen al párrafo, aunque pueden desalinearse si cambia la distribución del texto. Al exportar a Markdown, se incluyen como imágenes junto al texto.
+Toca el lápiz para escribir directamente encima de la nota con el Apple Pencil. Usa **Mover** para desplazarte, **Borrar** para quitar trazos y **Listo** para volver al teclado. Los subrayados y resaltados nuevos se anclan automáticamente a los caracteres que cubres. Traza una línea aproximadamente horizontal bajo las palabras o pasa el resaltador por encima. Si la frase se reparte entre varias líneas, cada parte conserva su marca. Con el borrador puedes tocar cualquier parte para quitar el trazo completo. Los dibujos libres y las marcas anteriores mantienen su anclaje original. Al exportar a Markdown, se incluyen como imágenes junto al texto.
 
 **Mover** permite tocar un párrafo y subirlo, bajarlo, cambiar su sangría o eliminarlo junto con las anotaciones. Deshacer recupera el texto y los trazos. Si cortas un párrafo completo y lo pegas en una línea vacía dentro de la misma nota, las marcas lo acompañan. Con teclado usa Alt + ↑ o ↓ para mover y Tab para aumentar la sangría de un párrafo.
 
 Para agregar un dibujo independiente coloca el cursor y elige el lápiz y **Insertar hoja**. El dibujo queda dentro del texto o la lista y sigue su sangría. Tócalo para editarlo. Las flechas ajustan su sangría y la cruz lo elimina. También puedes borrar el dibujo con Retroceso o como parte de una selección y recuperarlo con Deshacer. Los trazos se guardan automáticamente y se incluyen como SVG al exportar a Markdown. **Listo** vuelve al texto. Para sincronizar, actualiza la app en todos los dispositivos e inicia sesión con la misma cuenta. Evita editar la misma nota simultáneamente en dos equipos. Si se alcanza el límite de tamaño, continúa en una nota nueva.
+
+### Pruebas de escritura a mano
+
+Con los navegadores de Playwright instalados, ejecuta `npm run test:ink` para compilar y verificar la aplicación en una vista previa local. Los casos incluyen la segunda aparición de una frase repetida, división y reunificación del texto, resaltado, borrado y deshacer, tamaño de letra, listas y cambios de orientación. Las pruebas usan notas sintéticas en perfiles aislados.
 
 ## Publicar en GitHub Pages
 

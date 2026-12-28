@@ -1,3 +1,5 @@
+import { phraseTracker } from './phraseTracker';
+import { decodeInk } from './ink';
 import { paragraphCut, inkChanges } from '../components/live/inlineInk';
 import {describe,expect,it,vi} from 'vitest';
 import {EditorState,TextSelection} from '@tiptap/pm/state';
@@ -129,4 +131,41 @@ it('moves the annotation once on a whole paragraph cut and paste, never on copy'
   const restored=tracker.apply(paste,paste.doc,undefined,undefined);
   expect(JSON.parse(restored!)[0].over.id).toBe(target);
   expect(tracker.apply(paste,paste.doc,undefined,undefined)).toBeUndefined();
+});
+
+describe('ink ranges in the editor',()=>{
+  function example() {
+    let state=setup('uno dos tres dos fin');
+    let ink:string|undefined=JSON.stringify([{points:[0,0,25,0],width:2,color:'#225ac4',
+      over:{id:'p0',x:0,y:0,size:16,span:700,phrase:{key:'a',left:0,right:0,top:0,
+        spans:[{id:'p0',from:13,to:16}]}}}]);
+    const track=phraseTracker();
+    const apply=(tr:typeof state.tr)=>{
+      state=state.apply(tr);
+      ink=track(tr,state.doc,ink);
+      return decodeInk(ink)[0]?.over?.phrase?.spans;
+    };
+    return {apply,get state(){return state},get spans(){return decodeInk(ink)[0]?.over?.phrase?.spans}};
+  }
+  it('keeps the second occurrence and excludes insertions at either edge',()=>{
+    const e=example();
+    expect(e.apply(e.state.tr.insertText('A',14))).toEqual([{id:'p0',from:14,to:17}]);
+    expect(e.apply(e.state.tr.insertText('B',18))).toEqual([{id:'p0',from:14,to:17}]);
+    expect(e.apply(e.state.tr.insertText('ñ',16))).toEqual([{id:'p0',from:14,to:18}]);
+  });
+  it('restores the exact range after removing a phrase and redoing the deletion',()=>{
+    const e=example();
+    expect(e.apply(e.state.tr.delete(14,17))).toBeUndefined();
+    undo(e.state,e.apply);
+    expect(e.spans).toEqual([{id:'p0',from:13,to:16}]);
+    redo(e.state,e.apply);
+    expect(e.spans).toBeUndefined();
+  });
+  it('splits an underline at a hard paragraph boundary and recombines it on undo',()=>{
+    const e=example();
+    const spans=e.apply(e.state.tr.split(15));
+    expect(spans).toEqual([{id:'p0',from:13,to:14},{id:e.state.doc.lastChild!.attrs.blockId,from:0,to:2}]);
+    undo(e.state,e.apply);
+    expect(e.spans).toEqual([{id:'p0',from:13,to:16}]);
+  });
 });

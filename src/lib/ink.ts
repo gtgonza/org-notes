@@ -1,4 +1,12 @@
-export type InkOrigin = { id:string; x:number; y:number; size:number; span:number; offset?:number };
+// Offsets are UTF-16 positions inside ProseMirror text blocks, not page pixels.
+export type InkSpan = {id:string; from:number; to:number};
+export type Phrase = {key:string; spans:InkSpan[]; left:number; right:number; top:number};
+function validPhrase(p:Phrase) {
+  return typeof p.key==='string' && [p.left,p.right,p.top].every(Number.isFinite) && Array.isArray(p.spans) &&
+    p.spans.length>0 && p.spans.every(r=>typeof r.id==='string' &&
+      Number.isSafeInteger(r.from) && Number.isSafeInteger(r.to) && r.from>=0 && r.to>r.from);
+}
+export type InkOrigin = { pin?:number; phrase?:Phrase; id:string; x:number; y:number; size:number; span:number; offset?:number };
 export type Stroke = { over?:InkOrigin; anchor?:string; color: string; width: number; points: number[] };
 export const colors = ['#202b3c','#225ac4','#bc3447','#127763'];
 export const pageWidth = 1000;
@@ -7,6 +15,8 @@ export function decodeInk(raw?: string): Stroke[] {
   if (!raw) return [];
   const lines: Stroke[] = JSON.parse(raw);
   if (!Array.isArray(lines) || !lines.every(s => (!s.over || (typeof s.over.id==='string' &&
+    (s.over.pin===undefined || (Number.isSafeInteger(s.over.pin) && s.over.pin>=0)) &&
+    (s.over.phrase===undefined || validPhrase(s.over.phrase)) &&
     [s.over.x,s.over.y,s.over.size,s.over.span].every(Number.isFinite) && s.over.size>0 && s.over.span>0 &&
     (s.over.offset===undefined || Number.isSafeInteger(s.over.offset)))) && (s.anchor===undefined || typeof s.anchor==="string") && colors.includes(s.color) &&
     [2,4,7,24].includes(s.width) && Array.isArray(s.points) && s.points.length >= 2 &&

@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:sync": "node e2e/sync.mjs",
+    "test:ink": "npm run build && node e2e/ink.mjs && node e2e/ink-anchor.mjs && node e2e/ink-phrase-chrome.mjs && node e2e/ink-phrase-webkit.mjs && node e2e/ink-phrase-firefox.mjs",
     "test:watch": "vitest",
     "test:e2e": "npm run build && node e2e/run.mjs"
   },

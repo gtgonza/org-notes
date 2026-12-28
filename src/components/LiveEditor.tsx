@@ -1,3 +1,4 @@
+import { phraseTracker } from '../lib/phraseTracker';
 import { isHistoryTransaction } from '@tiptap/pm/history';
 import { createPortal } from 'react-dom';
 import { InkPad, type InkProps } from './InkPad';
@@ -101,6 +102,7 @@ export function LiveEditor(props: SearchProps & InkProps & {
   const [popover, setPopover] = useState({ top: 0, left: 0 });
   const [tick, setTick] = useState(0);
 
+  const [mapPhrases]=useState(phraseTracker);
   const [cut]=useState(paragraphCut);
   const deletedInk=useRef(new Map<string,Stroke[]>());
   const ink=useRef(props.note.ink);
@@ -212,9 +214,10 @@ export function LiveEditor(props: SearchProps & InkProps & {
       const edit = project(current.state.doc,transaction);
       lastEmitted.current = edit;
       props.onBody(edit);
+      const mapped=mapPhrases(transaction,current.state.doc,ink.current);
       let nextInk=isInlineEdit(transaction)
-        ? moveInkWithText(transaction,ink.current)
-        : inkChanges(transaction.before,current.state.doc,ink.current,deletedInk.current,isHistoryTransaction(transaction));
+        ? moveInkWithText(transaction,mapped)
+        : inkChanges(transaction.before,current.state.doc,mapped,deletedInk.current,isHistoryTransaction(transaction));
       if (isHistoryTransaction(transaction)) cut.clear();
       else nextInk=cut.apply(transaction,current.state.doc,ink.current,nextInk);
       if (nextInk!==ink.current) {

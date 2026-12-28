@@ -27,7 +27,7 @@ export function moveInkWithText(tr:Transaction,raw?:string) {
   const base=start.before();
   for (const line of lines) {
     const a=line.over;
-    if (!a || a.id!==id || a.offset===undefined) continue;
+    if (!a || a.phrase || a.pin!==undefined || a.id!==id || a.offset===undefined) continue;
     const next=tr.mapping.map(base+a.offset)-base;
     if (next!==a.offset) {
       a.offset=next;
@@ -68,7 +68,13 @@ export function paragraphCut() {
       if (!empty) return raw;
       const lines=decodeInk(raw);
       if (lines.some(line=>line.over?.id===id)) return raw;
-      return JSON.stringify([...lines,...cut.marks.map(line=>({...line,over:{...line.over!,id}}))]);
+      for (const line of cut.marks) {
+        const over=line.over!;
+        if (over.phrase) over.phrase.spans=over.phrase.spans.map(s=>({...s,id}));
+        over.id=id;
+        lines.push(line);
+      }
+      return JSON.stringify(lines);
     }
     return raw;
   }
