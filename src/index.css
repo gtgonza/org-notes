@@ -2288,6 +2288,10 @@ html.dark .quiet-filter-trigger::after,
   color: var(--ink);
 }
 
+.tag-pop { width: min(15rem,100%); min-width: 0; max-height: min(18rem,45dvh); }
+.tag-pop button { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.tag-pop span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); }
+.tag-pop kbd { color: var(--muted); font: .76rem var(--sans); border: 1px solid var(--hairline); padding: .08rem .3rem; border-radius: 4px; }
 .date-pop { min-width: 13.5rem; max-height: min(23rem, 55dvh); overflow-y: auto; }
 .date-pop .recent-dates-label {
   display: block;

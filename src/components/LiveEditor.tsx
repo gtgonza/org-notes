@@ -1,3 +1,4 @@
+import { useTagCompletion } from './useTagCompletion';
 import { dateHistory, datesInText } from '../lib/recentDates';
 import { taskTyping } from '../lib/taskInput';
 import { HighlightSearch, NoteSearch, type SearchProps } from './NoteSearch';
@@ -41,6 +42,7 @@ function textBeforeCursor({state}: {state:EditorState}) {
 export function LiveEditor(props: SearchProps & {
   toolbar:HTMLElement|null;
   dateKey:string;
+  noteId:string;
   body: string;
   onFormulaConflict: (body: string) => void;
   notes: Note[];
@@ -56,8 +58,10 @@ export function LiveEditor(props: SearchProps & {
   onTag: (tag: string) => void;
 }) {
   const [project] = useState(createEditorBuffer);
+  const tags=useTagCompletion(props.notes,props.noteId);
+  const tagMenu=tags.menu;
   const [recentDates]=useState(()=>dateHistory(props.dateKey));
-  const dateMenu=useRef<HTMLDivElement>(null);
+  const optionsMenu=useRef<HTMLDivElement>(null);
   const lastEmitted = useRef<{body:string;blockIds?:string}>({body:props.body,blockIds:props.blockIds});
   const applyingExternal = useRef(false);
   const foldRef = useRef({ folded: props.folded, globalFold: props.globalFold });
@@ -132,6 +136,7 @@ export function LiveEditor(props: SearchProps & {
       handleKeyDown: (view, event) => {
         const keys = keyStateRef.current;
         if (event.isComposing || event.keyCode === 229 || view.composing) return false;
+        if (tags.keyDown(event)) return true;
         if (keys.wikiOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
           event.preventDefault();
           setWikiIndex((index) => {
@@ -186,8 +191,9 @@ export function LiveEditor(props: SearchProps & {
       }
     },
     onUpdate: ({ editor: current, transaction }) => {
-      if (applyingExternal.current) return;
+      if (applyingExternal.current) return tags.close();
       const before=textBeforeCursor(current);
+      tags.update(current.view,before);
       if(/\d{2}$/.test(before) && /[-/]/.test(before) && !current.isActive('code') && !current.isActive('codeBlock')) {
         const iso=datesInText(before.slice(-14)).at(-1);
         if(iso) recentDates.remember(iso);
@@ -202,7 +208,9 @@ export function LiveEditor(props: SearchProps & {
       if (keyStateRef.current.wikiOpen || keyStateRef.current.dateOpen ||
           /@|\[\[/.test(before)) setTick(value => value + 1);
     },
-    onSelectionUpdate: ({ editor: current }) => {
+    onBlur: tags.close,
+    onSelectionUpdate: ({ editor: current, transaction }) => {
+      if(!transaction.docChanged) tags.close();
       const keys = keyStateRef.current;
       if (keys.wikiOpen || keys.dateOpen || /@|\[\[/.test(textBeforeCursor(current))) setTick(value => value + 1);
     },
@@ -277,27 +285,27 @@ export function LiveEditor(props: SearchProps & {
   };
 
   useLayoutEffect(() => {
-    if (!editor || (!wikiOpen && !dateOpen)) return;
+    if (!editor || (!wikiOpen && !dateOpen && !tagMenu)) return;
     const coords = editor.view.coordsAtPos(editor.state.selection.from);
     const wrap = editor.view.dom.closest('.live-editor-wrap');
     const box = wrap instanceof HTMLElement ? wrap.getBoundingClientRect() : editor.view.dom.getBoundingClientRect();
-    const popupHeight = dateMenu.current?.offsetHeight ?? 220;
+    const popupHeight = optionsMenu.current?.offsetHeight ?? 220;
     const openUp = coords.bottom + popupHeight > window.innerHeight - 12 && coords.top > window.innerHeight-coords.bottom;
     const top=openUp ? coords.top-popupHeight-6 : coords.bottom+6;
     setPopover({
       top: Math.max(8,Math.min(top,window.innerHeight-popupHeight-8)) - box.top,
       left: Math.min(Math.max(0, coords.left - box.left), Math.max(0, box.width - 240)),
     });
-  }, [editor, wikiOpen, dateOpen, tick, pickingDate, dateOptions.length]);
+  }, [editor, wikiOpen, dateOpen, tagMenu, tick, pickingDate, dateOptions.length]);
 
   useLayoutEffect(()=>{
-    const menu=dateMenu.current;
+    const menu=optionsMenu.current;
     const active=menu?.querySelector<HTMLElement>('button.active');
     if(!menu || !active) return;
     if(active.offsetTop<menu.scrollTop) menu.scrollTop=active.offsetTop;
     const bottom=active.offsetTop+active.offsetHeight;
     if(bottom>menu.scrollTop+menu.clientHeight) menu.scrollTop=bottom-menu.clientHeight;
-  },[dateIndex,dateOpen]);
+  },[dateIndex,dateOpen,tagMenu]);
 
   const replaceBefore = (length: number, insert: string | MdNode) => {
     if (!editor) return;
@@ -357,8 +365,21 @@ export function LiveEditor(props: SearchProps & {
           ))}
         </div>
       )}
+      {tagMenu && !wikiOpen && !dateOpen && (
+        <div ref={optionsMenu} className="suggest suggest-pop tag-pop" role="listbox" aria-label="Etiquetas"
+          style={{top:popover.top,left:popover.left}}>
+          {tagMenu.options.map((tag,index)=>(
+            <button key={tag} type="button" role="option" aria-selected={index===tagMenu.active}
+              className={index===tagMenu.active?'active':''}
+              onMouseDown={event=>event.preventDefault()} onClick={()=>tags.choose(tag)}>
+              <span>#{tag}</span>
+              {index===0 && tagMenu.active<0 && <kbd>Tab</kbd>}
+            </button>
+          ))}
+        </div>
+      )}
       {dateOpen && (
-        <div ref={dateMenu} className="suggest suggest-pop date-pop" role="listbox" aria-label="Fecha" style={{ top: popover.top, left: popover.left }}>
+        <div ref={optionsMenu} className="suggest suggest-pop date-pop" role="listbox" aria-label="Fecha" style={{ top: popover.top, left: popover.left }}>
           {dateOptions.map((option, optionIndex) => (
             <button
               key={option.id+option.iso}

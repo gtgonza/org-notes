@@ -11,6 +11,7 @@ try {
   await import('./identity.mjs');
   await import('./search.mjs');
   await import('./live-markdown.mjs');
+  await import('./tag-suggestions.mjs');
   await import('./recent-dates.mjs');
   await import('./writing.mjs');
   await import('./touch.mjs');
