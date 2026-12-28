@@ -13,6 +13,12 @@ npm run dev
 
 Las notas se guardan en este navegador. No hace falta configurar nada para empezar: hay una guía rápida y una nota de ejemplo con ecuaciones. **Nueva nota** abre un borrador en el editor; si lo dejas sin escribir, se descarta. **Captura rápida** abre un recuadro para anotar algo al vuelo y lo guarda como nota nueva en Sin sección.
 
+## Escritura a mano en iPad
+
+Abre una nota y toca el lápiz de la barra superior. Escribe con Apple Pencil o activa **Dibujar con dedo**. **Mover** permite recorrer la hoja con el dedo. Vuelve a **Lápiz** para seguir escribiendo. La hoja crece hacia abajo. **Borrar** quita trazos completos. El papel y el zoom son opciones de visualización durante la sesión.
+
+Cada nota tiene su propia hoja. Los trazos se guardan automáticamente y se incluyen como SVG al exportar a Markdown. **Listo** vuelve al texto. Para sincronizar, actualiza la app en todos los dispositivos e inicia sesión con la misma cuenta. Evita editar la misma nota simultáneamente en dos equipos. Si se alcanza el límite de tamaño, continúa en una nota nueva.
+
 ## Publicar en GitHub Pages
 
 1. Sube este repositorio a GitHub.

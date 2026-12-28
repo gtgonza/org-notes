@@ -13,12 +13,12 @@ export function blankDraftBody(title = DRAFT_TITLE): string {
   return `# ${title}\n\n`;
 }
 
-export function isUntouchedBlankDraft(note: Pick<Note, 'title' | 'body'>, createdTitle = DRAFT_TITLE): boolean {
+export function isUntouchedBlankDraft(note: Pick<Note, 'title' | 'body' | 'ink'>, createdTitle = DRAFT_TITLE): boolean {
   const title = note.title.trim();
   const untitled = !title || title === createdTitle || title === 'Sin título';
   const compact = note.body.replace(/\s+/g, ' ').trim();
   const emptyBody = !compact || compact === createdTitle || compact === `# ${createdTitle}`;
-  return untitled && emptyBody;
+  return !note.ink && untitled && emptyBody;
 }
 
 export function emptyDraftState(): DraftState {

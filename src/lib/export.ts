@@ -1,3 +1,4 @@
+import { inkSvg } from './ink';
 import JSZip from 'jszip';
 import type { Note } from '../types';
 import { serializeNoteFile } from './frontmatter';
@@ -8,7 +9,7 @@ import { filenameForSlug } from './slug';
 export function noteToMarkdown(note: Note): string {
   return serializeNoteFile(
     { title: note.title, created: note.created, updated: note.updated },
-    note.body,
+    note.ink ? note.body + "\n\n" + inkSvg(note.ink) + "\n" : note.body,
   );
 }
 

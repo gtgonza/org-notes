@@ -238,7 +238,7 @@ export default function App() {
     engineRef.current?.markMetadataDirty();
   }, []);
 
-  const {persist,persistNow,flushPendingSave,discardEmptyDrafts,leaveUntouchedDraft,updateBody} = useNotePersistence({
+  const {persist,persistNow,flushPendingSave,discardEmptyDrafts,leaveUntouchedDraft,updateInk,updateBody} = useNotePersistence({
     notesRef,setNotes,stageNote,engineRef,notifyLocalChange,notifyStructuralChange,setSettings,currentIdRef,
   });
 
@@ -659,6 +659,7 @@ export default function App() {
               go({ kind: 'home' });
             }}
             onMenu={() => setDrawerOpen(true)}
+            onInk={(ink) => updateInk(current.id, ink)}
             onBody={(body) => updateBody(current, body)}
             onToggleFold={(line) => {
               const next = { ...folds, [current.id]: toggleFoldedLine(folds[current.id] ?? [], line) };
@@ -811,7 +812,7 @@ export default function App() {
           const latest = notesRef.current.find(n=>n.id===old.id);
           if (!latest || latest.updated!==original.updated || latest.body!==original.body)
             throw new Error('La nota cambió. Vuelve a abrir el historial.');
-          await recover({...touchNote(latest,{body:old.body,title:old.title,folder:old.folder}),blockIds:old.blockIds});
+          await recover({...touchNote(latest,{body:old.body,title:old.title,folder:old.folder}),ink:old.ink,blockIds:old.blockIds});
         }}
       />}
 

@@ -657,7 +657,7 @@ export class FirebaseSyncEngine {
       const local = new Map(this.host.getSnapshot().notes.map(n=>[n.id,n]));
       for (const note of notes) {
         const remote = this.remoteNotes.get(note.id);
-        if (remote && (remote.body !== note.body || remote.title !== note.title || remote.folder !== note.folder) &&
+        if (remote && (remote.ink !== note.ink || remote.body !== note.body || remote.title !== note.title || remote.folder !== note.folder) &&
             remote.updated !== local.get(note.id)?.lastSyncedUpdated) {
           await this.host.preserveRemote(remote);
         }
@@ -733,7 +733,7 @@ export class FirebaseSyncEngine {
     const nextNotes = snapshot.notes.map((note) => {
       const committed = committedNotes.get(note.id);
       if (!committed) return note;
-      if (note.updated !== committed.updated || note.body !== committed.body || note.title !== committed.title ||
+      if (note.updated !== committed.updated || note.ink !== committed.ink || note.body !== committed.body || note.title !== committed.title ||
           note.folder !== committed.folder || note.deleted !== committed.deleted || note.slug !== committed.slug) {
         return note;
       }
@@ -943,7 +943,7 @@ function sameNotes(a: Note[], b: Note[]): boolean {
     const local = map.get(note.id);
     return Boolean(
       local &&
-        local.body === note.body &&
+        local.ink === note.ink && local.body === note.body &&
         local.title === note.title &&
         local.folder === note.folder &&
         local.slug === note.slug &&

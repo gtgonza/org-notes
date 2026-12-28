@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GlobalFold, Note, Theme } from '../types';
 import { foldStatusLabel } from '../lib/fold';
 import { SectionPicker } from './SectionPicker';
+import { InkPad } from './InkPad';
 import { LiveEditor } from './LiveEditor';
 import { FontSizeControl } from './FontSizeControl';
 import { SpellcheckPanel } from './SpellcheckPanel';
@@ -28,6 +29,7 @@ export function NoteView(props: SearchProps & {
   onGoToSection: (folder: string) => void;
   onBack: () => void;
   onMenu: () => void;
+  onInk: (ink?:string) => void;
   onBody: (body: string | BodyEdit) => void;
   onToggleFold: (line: number) => void;
   onCycleFold: () => void;
@@ -93,6 +95,7 @@ export function NoteView(props: SearchProps & {
           />
         </div>
         <div className="toolbar">
+          <InkPad key={note.id} note={note} onInk={props.onInk} />
           <div ref={setToolbar} className="search-tools" />
           <button className="text-btn" onClick={props.onCycleFold} title={props.globalFold === 'all' && props.folded.length === 0 ? 'Contraer todo' : 'Cambiar plegado'}>
             {foldStatusLabel(props.globalFold, props.folded.length)}

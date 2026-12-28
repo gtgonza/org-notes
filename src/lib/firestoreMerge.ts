@@ -3,6 +3,7 @@ import { emptyMetadata } from './orgNotesMeta';
 import { normalizeFolder } from './paths';
 
 export interface CloudNote {
+  ink?: string;
   blockIds?: string;
   id: string;
   slug: string;
@@ -71,10 +72,11 @@ export function folderPathFromDoc(id: string, path?: string): string {
 
 export function noteToCloud(note: Note): CloudNote {
   // Leave room for Firestore metadata. Only encode large multilingual bodies.
-  const available=900000-(note.blockIds?.length ?? 0);
+  const available=900000-(note.ink?.length ?? 0)-(note.blockIds?.length ?? 0);
   const includeIds=note.blockIds && (note.body.length*3 < available ||
     (note.body.length < available && new TextEncoder().encode(note.body).length < available));
   return {
+    ...(note.ink ? {ink:note.ink} : {}),
     ...(includeIds ? {blockIds:note.blockIds} : {}),
     id: note.id,
     slug: note.slug,
@@ -107,6 +109,7 @@ export function workspaceToCloud(metadata: OrgNotesMetadata): CloudWorkspace {
 
 export function cloudToNote(cloud: CloudNote, local?: Note): Note {
   return {
+    ...(cloud.ink ? {ink:cloud.ink} : {}),
     ...(cloud.blockIds ? {blockIds:cloud.blockIds} : local?.body===cloud.body && local.blockIds ? {blockIds:local.blockIds} : {}),
     id: cloud.id,
     slug: cloud.slug || local?.slug || cloud.id,
@@ -141,6 +144,7 @@ export function parseCloudNote(id: string, data: Record<string, unknown> | undef
   const noteId = typeof data.id === 'string' && data.id.trim() ? data.id : id;
   if (!noteId) return null;
   return {
+    ...(typeof data.ink==='string' && data.ink ? {ink:data.ink} : {}),
     ...(typeof data.blockIds==='string' ? {blockIds:data.blockIds} : {}),
     id: noteId,
     slug: typeof data.slug === 'string' ? data.slug : noteId,
@@ -175,11 +179,11 @@ export function parseCloudWorkspace(data: Record<string, unknown> | undefined): 
   };
 }
 
-export function notesEqual(a: Pick<Note, 'slug' | 'title' | 'body' | 'folder' | 'deleted'>, b: CloudNote): boolean {
+export function notesEqual(a: Pick<Note, 'slug' | 'title' | 'body' | 'ink' | 'folder' | 'deleted'>, b: CloudNote): boolean {
   return (
     a.slug === b.slug &&
     a.title === b.title &&
-    a.body === b.body &&
+    a.body === b.body && a.ink === b.ink &&
     normalizeFolder(a.folder) === normalizeFolder(b.folder) &&
     Boolean(a.deleted) === Boolean(b.deleted)
   );

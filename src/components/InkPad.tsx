@@ -1,0 +1,135 @@
+import { memo, useMemo, useRef, useState, type PointerEvent } from 'react';
+import type { Note } from '../types';
+import { bottom, colors, decodeInk, hits, pageWidth, path, type Stroke } from '../lib/ink';
+import './ink.css';
+
+type Props = { note: Note; onInk: (ink?:string)=>void };
+type Tool = 'Lápiz'|'Resaltar'|'Borrar'|'Mover';
+const Line = memo(({s}:{s:Stroke}) => <path stroke={s.color} strokeWidth={s.width}
+  opacity={s.width===24 ? .25 : 1} d={path(s.points)} />);
+
+export function InkPad({note,onInk}:Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open,setOpen]=useState(false);
+  return <>
+    <button className={'icon-btn ink-launch'+(note.ink?' has-ink':'')} title="Escribir a mano"
+      aria-label="Escribir a mano" onClick={()=>{setOpen(true);dialog.current?.showModal()}}>
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
+        <path d="M3 21l1-5L17 3q1-1 2 0l2 2q1 1 0 2L8 20zM14 6l4 4M4 16l4 4"/>
+      </svg>
+    </button>
+    <dialog ref={dialog} className="ink-dialog" aria-label="Escritura a mano" onClose={()=>setOpen(false)}
+      onKeyDown={e=>e.stopPropagation()}>
+      {open && <Sheet note={note} onInk={onInk} close={()=>dialog.current?.close()} />}
+    </dialog>
+  </>;
+}
+
+function Sheet({note,onInk,close}:Props & {close:()=>void}) {
+  const [tool,setTool]=useState<Tool>('Lápiz');
+  const [color,setColor]=useState(colors[1]);
+  const [width,setWidth]=useState(2);
+  const [zoom,setZoom]=useState(100);
+  const [finger,setFinger]=useState(false);
+  const [grid,setGrid]=useState('Líneas');
+  const [warning,warn]=useState('');
+  const [history,setHistory]=useState<{past:Stroke[][];future:Stroke[][];base?:string}>({past:[],future:[]});
+  const decoded=useMemo(()=>{try{return decodeInk(note.ink)}catch{return null}},[note.ink]);
+  const lines=decoded??[];
+  const height=useMemo(()=>Math.max(1500,Math.ceil((bottom(lines)+650)/500)*500),[lines]);
+  const savedLines=useMemo(()=>lines.map((s,i)=><Line key={i} s={s}/>),[lines]);
+  const [preview,setPreview]=useState<Stroke[]|null>(null);
+  const active=useRef<{id:number;line:Stroke;left:Stroke[];erase:boolean;base?:string}|null>(null);
+  const past=history.base===note.ink?history.past:[];
+  const future=history.base===note.ink?history.future:[];
+
+  function save(next:Stroke[],before:Stroke[][],after:Stroke[][]) {
+    const raw=next.length?JSON.stringify(next):undefined;
+    if (raw && raw.length+new TextEncoder().encode(note.body).length>900000 && raw.length>(note.ink?.length??0)) {
+      warn('No se guardó el último trazo. La nota está llena. Continúa en una nota nueva.');
+      return;
+    }
+    warn('');
+    setHistory({past:before.slice(-40),future:after,base:raw});
+    onInk(raw);
+  }
+
+  function sample(e:PointerEvent<SVGSVGElement>) {
+    const a=active.current;
+    if (!a || a.id!==e.pointerId) return;
+    const rect=e.currentTarget.getBoundingClientRect();
+    const scale=pageWidth/rect.width;
+    const events=e.nativeEvent.getCoalescedEvents?.();
+    for (const event of events?.length?events:[e.nativeEvent]) {
+      const x=Math.round((event.clientX-rect.left)*scale), y=Math.round((event.clientY-rect.top)*scale);
+      if (x<0 || x>pageWidth || y<0 || y>height) continue;
+      if (a.erase) {
+        a.left=a.left.filter(s=>!hits(s,x,y));
+      } else {
+        const p=a.line.points;
+        if (!p.length || x!==p.at(-2) || y!==p.at(-1)) p.push(x,y);
+      }
+    }
+    setPreview(a.erase?a.left:[{...a.line}]);
+  }
+
+  function start(e:PointerEvent<SVGSVGElement>) {
+    if (!decoded || active.current || tool==='Mover' || (e.pointerType==='touch' && !finger) || e.button!==0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    active.current={id:e.pointerId,base:note.ink,erase:tool==='Borrar',left:lines,
+      line:{color,width:tool==='Resaltar'?24:width,points:[]}};
+    sample(e);
+  }
+
+  function finish(e:PointerEvent<SVGSVGElement>) {
+    const a=active.current;
+    if (!a || a.id!==e.pointerId) return;
+    if (e.type==='pointerup') sample(e);
+    active.current=null;
+    setPreview(null);
+    if (a.base!==note.ink) return warn('La nota cambió en otro dispositivo. Repite el último trazo.');
+    if (a.erase ? a.left.length===lines.length : !a.line.points.length) return;
+    save(a.erase?a.left:[...lines,a.line],[...past,lines],[]);
+  }
+
+  return <div className="ink-layout">
+    <div className="ink-row">
+      <strong>{note.title||'Sin título'}</strong>
+      <button disabled={!past.length} onClick={()=>save(past.at(-1)!,past.slice(0,-1),[...future,lines])}>Deshacer</button>
+      <button disabled={!future.length} onClick={()=>save(future.at(-1)!,[...past,lines],future.slice(0,-1))}>Rehacer</button>
+      <button className="ink-done" onClick={close}>Listo</button>
+    </div>
+    <div className="ink-row ink-tools">
+      {(['Lápiz','Resaltar','Borrar','Mover'] as const).map(t=><button key={t} aria-pressed={tool===t} onClick={()=>setTool(t)}>{t}</button>)}
+      {colors.map((c,i)=><button key={c} aria-label={['Negro','Azul','Rojo','Verde'][i]} aria-pressed={color===c}
+        onClick={()=>{setColor(c);if(tool!=='Resaltar')setTool('Lápiz')}}><span style={{background:c}}/></button>)}
+      <select aria-label="Grosor" value={width} onChange={e=>{setWidth(+e.target.value);setTool('Lápiz')}}>
+        <option value="2">Fino</option><option value="4">Medio</option><option value="7">Grueso</option>
+      </select>
+      <select aria-label="Papel" value={grid} onChange={e=>setGrid(e.target.value)}>
+        <option>Líneas</option><option>Cuadros</option><option>Blanco</option>
+      </select>
+    </div>
+    {(!decoded || warning) && <div role="alert">{warning||'No se pudo leer la escritura. Se conserva el original.'}</div>}
+    <div className="ink-scroll">
+      <svg aria-label="Hoja" viewBox={'0 0 1000 '+height} fill="none" strokeLinecap="round" strokeLinejoin="round"
+        style={{width:zoom+'%',touchAction:tool==='Mover'?'auto':'none',cursor:tool==='Mover'?'grab':'crosshair'}}
+        onPointerDown={start} onPointerMove={sample} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
+        <defs><pattern id="ink-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+          <path stroke="#d6dfec" d={grid==='Cuadros'?'M0 40V0H40':'M0 0H40'} strokeWidth="2"/>
+        </pattern></defs>
+        {grid!=='Blanco' && <rect width="100%" height="100%" fill="url(#ink-grid)"/>}
+        {(!preview || !active.current?.erase) && savedLines}
+        {preview?.map((s,i)=>s.points.length>0 && <Line key={i} s={s}/>)}
+      </svg>
+    </div>
+    <div className="ink-row">
+      <button aria-pressed={finger} onClick={()=>setFinger(!finger)}>Dibujar con dedo</button>
+      <small>{tool==='Mover'?'Desliza para recorrer la hoja':'Usa Mover para desplazarte'}</small>
+      <button aria-label="Alejar" disabled={zoom<=100} onClick={()=>setZoom(zoom-25)}>−</button>
+      <button onClick={()=>setZoom(100)}>{zoom}%</button>
+      <button aria-label="Acercar" disabled={zoom>=250} onClick={()=>setZoom(zoom+25)}>+</button>
+    </div>
+  </div>;
+}

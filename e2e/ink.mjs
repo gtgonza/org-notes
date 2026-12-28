@@ -1,0 +1,46 @@
+import {webkit,devices} from 'playwright';
+import {preview} from 'vite';
+import assert from 'node:assert/strict';
+const server=await preview({preview:{host:'127.0.0.1',port:0}});
+let browser;
+try {
+  browser=await webkit.launch();
+  const page=await browser.newPage({...devices['iPad Pro 11'],viewport:{width:1024,height:768},hasTouch:true,serviceWorkers:'block'});
+  page.setDefaultTimeout(4500);
+  page.on('pageerror',e=>console.error(e));
+  await page.goto(server.resolvedUrls.local[0]);
+  const button=name=>page.getByRole('button',{name,exact:true});
+  await button('Nueva nota').click();
+  await page.locator('.topbar h2').filter({hasText:'Nueva nota'}).waitFor();
+  await button('Escribir a mano').tap();
+  const sheet=page.locator('.ink-scroll svg');
+  const strokes=sheet.locator(':scope > path');
+  const {x,y}=await sheet.boundingBox();
+  await page.touchscreen.tap(x+100,y+100);
+  assert.equal(await strokes.count(),0);
+  await page.mouse.move(x+100,y+100);
+  await page.mouse.down();
+  await page.mouse.move(x+200,y+170,{steps:15});
+  await page.mouse.up();
+  assert.equal(await strokes.count(),1);
+  await button('Borrar').tap();
+  await page.mouse.click(x+150,y+135);
+  assert.equal(await strokes.count(),0);
+  await button('Deshacer').tap();
+  assert.equal(await strokes.count(),1);
+  await button('Rehacer').tap();
+  assert.equal(await strokes.count(),0);
+  await button('Deshacer').tap();
+  await button('Listo').tap();
+  await page.waitForTimeout(450);
+  await page.reload();
+  await button('Escribir a mano').tap();
+  assert.equal(await strokes.count(),1);
+  await button('Dibujar con dedo').tap();
+  await page.touchscreen.tap(x+260,y+140);
+  assert.equal(await strokes.count(),2);
+  console.log('WebKit ink OK');
+} finally {
+  await browser?.close();
+  server.httpServer.close();
+}

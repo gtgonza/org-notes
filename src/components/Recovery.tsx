@@ -125,6 +125,8 @@ export function Recovery(props: {
             <div className="rec-controls"><span>{previous.folder || 'Inicio'} / {previous.title || 'Sin título'}</span>
               {tab==='Historial' && <label><input type="checkbox" checked={diff} onChange={()=>toggle(!diff)}/> Comparar con actual</label>}
             </div>
+            {previous.ink && <small>Esta versión contiene escritura a mano.</small>}
+            {tab==='Historial' && previous.ink!==original.ink && <small>La escritura a mano difiere de la actual.</small>}
             {tab==='Historial' && diff ? <><small>− Versión anterior　 + Versión actual</small>
               <pre>{compareLines(previous.body,original.body).map((line,i)=><span className={line.kind} key={i}>{line.kind==='same'?'  ':line.kind==='added'?'+ ':'− '}{line.text}{'\n'}</span>)}</pre></> :
               <pre>{previous.body}</pre>}
