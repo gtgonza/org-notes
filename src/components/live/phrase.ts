@@ -1,3 +1,4 @@
+import { arrowTip, closedLoop } from '../../lib/penShapes';
 import type { Editor } from '@tiptap/core';
 import type { Stroke, InkSpan } from '../../lib/ink';
 
@@ -56,6 +57,61 @@ function bounds(points:number[]) {
     if (i) travel+=Math.abs(x-points[i-2]);
   }
   return {left,right,top,bottom,travel};
+}
+
+// Match the word inside the loop or immediately in front of the arrowhead.
+// Use the word's actual run and offsets even when the same label repeats.
+export function attachShape(editor:Editor,box:DOMRect,map:Map<string,TextBlock>,line:Stroke) {
+  const a=line.over;
+  if (!a || line.width===24) return false;
+  const loop=closedLoop(line.points);
+  const tip=loop?undefined:arrowTip(line.points);
+  if (!loop && !tip) return false;
+  const trace=bounds(line.points);
+  const x=box.left+(tip?.x??(trace.left+trace.right)/2);
+  const y=box.top+(tip?.y??(trace.top+trace.bottom)/2);
+  const options:{b:TextBlock;row:Box;from:number;to:number;score:number}[]=[];
+  for (const b of map.values()) {
+    if (!b.length || !b.rect.width || y<b.rect.top-b.size*1.5 || y>b.rect.bottom+b.size*1.5) continue;
+    measure(editor,b,0,b.length,(range,text,index,len,start)=>{
+      for(const word of text.data.slice(index,index+len).matchAll(/[\p{L}\p{M}\p{N}]+(?:[-’'][\p{L}\p{M}\p{N}]+)*/gu)) {
+        range.setStart(text,index+word.index);
+        range.setEnd(text,index+word.index+word[0].length);
+        for (const r of range.getClientRects()) {
+          if (!r.width || !r.height) continue;
+          const cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
+          let score=0;
+          if (tip) {
+            const dx=Math.max(r.left-x,Math.min(0,r.right-x));
+            const dy=Math.max(r.top-y,Math.min(0,r.bottom-y));
+            const ahead=dx*tip.ux+dy*tip.uy;
+            const side=Math.abs(dx*tip.uy-dy*tip.ux);
+            if (ahead< -3 || ahead>b.size*1.5 || side>b.size*.75) continue;
+            score=Math.hypot(dx,dy)+side*1.3+Math.max(0,-ahead)*3;
+            // A nearby word behind the point should not capture an arrow in a gap.
+            if ((cx-x)*tip.ux+(cy-y)*tip.uy<0 && (dx || dy)) continue;
+          } else {
+            const w=trace.right-trace.left,h=trace.bottom-trace.top;
+            if (Math.abs(cx-x)>w*.43 || Math.abs(cy-y)>h*.42 || r.width>w*1.5 || h>r.height*3.4) continue;
+            score=Math.abs(cy-y)*2+Math.abs(cx-x)*.12;
+          }
+          options.push({b,row:r,from:start+word.index,to:start+word.index+word[0].length,score});
+        }
+      }
+    });
+  }
+  const best=options.sort((l,r)=>l.score-r.score)[0];
+  if (!best) return false;
+  const {b,row}=best;
+  const same=tip?[best]:options.filter(o=>o.b===b && Math.abs(o.row.top-row.top)<b.size*.5);
+  const left=Math.min(...same.map(o=>o.row.left)),right=Math.max(...same.map(o=>o.row.right));
+  const from=Math.min(...same.map(o=>o.from)),to=Math.max(...same.map(o=>o.to));
+  const shape={kind:tip?'arrow' as const:'circle' as const,x:left-box.left,y:row.top-box.top,
+    width:right-left,height:row.bottom-row.top};
+  a.id=b.id;
+  a.size=b.size;
+  a.phrase={key:crypto.randomUUID(),spans:[{id:b.id,from,to}],left:0,right:0,top:shape.y,shape};
+  return true;
 }
 
 // Hit-test the finished stroke, not the first pointer event. This also works
@@ -120,6 +176,24 @@ export function phrasePaths(editor:Editor,box:DOMRect,map:Map<string,TextBlock>,
     if (!b?.rect.width) return [];
     return rects(editor,b,from,to).map(r=>({...r,scale:b.size/a.size}));
   });
+  const shape=phrase.shape;
+  if (shape) {
+    const tip=shape.kind==='arrow'?arrowTip(line.points):undefined;
+    return (tip?rows.slice(0,1):rows).map(r=>{
+      const points:number[]=[];
+      const w=r.right-r.left,h=r.bottom-r.top;
+      const offsetX=(v:number)=>(v-shape.x)*w/shape.width;
+      const offsetY=(v:number)=>(v-shape.y)*h/shape.height;
+      const tx=tip?r.left-box.left+offsetX(tip.x):0;
+      const ty=tip?r.top-box.top+offsetY(tip.y):0;
+      for (let i=0;i<line.points.length;i+=2) {
+        const x=line.points[i],y=line.points[i+1];
+        if (tip) points.push(tx+(x-tip.x)*r.scale,ty+(y-tip.y)*r.scale);
+        else points.push(r.left-box.left+offsetX(x),r.top-box.top+offsetY(y));
+      }
+      return {points,width:line.width*r.scale};
+    });
+  }
   const p=line.points;
   const {left,right}=bounds(p);
   if (!rows.length || right<=left) return [];

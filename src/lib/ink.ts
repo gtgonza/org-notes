@@ -1,7 +1,13 @@
 // Offsets are UTF-16 positions inside ProseMirror text blocks, not page pixels.
 export type InkSpan = {id:string; from:number; to:number};
-export type Phrase = {key:string; spans:InkSpan[]; left:number; right:number; top:number};
+export type ShapeAnchor={kind:'circle'|'arrow';x:number;y:number;width:number;height:number};
+export type Phrase = {shape?:ShapeAnchor; key:string; spans:InkSpan[]; left:number; right:number; top:number};
 function validPhrase(p:Phrase) {
+  if (p.shape!==undefined) {
+    const s=p.shape;
+    if (!s || !['circle','arrow'].includes(s.kind) || ![s.x,s.y,s.width,s.height].every(Number.isFinite) ||
+      s.width<=0 || s.height<=0) return false;
+  }
   return typeof p.key==='string' && [p.left,p.right,p.top].every(Number.isFinite) && Array.isArray(p.spans) &&
     p.spans.length>0 && p.spans.every(r=>typeof r.id==='string' &&
       Number.isSafeInteger(r.from) && Number.isSafeInteger(r.to) && r.from>=0 && r.to>r.from);

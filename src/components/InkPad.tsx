@@ -1,5 +1,6 @@
 import type { Editor } from '@tiptap/core';
 import { blockLayout } from '../lib/blockIds';
+import { PenGuard, usePenGuard } from './PenGuard';
 import { DirectInk } from './DirectInk';
 import { placeInk } from './live/inlineInk';
 import { useLayoutEffect, type RefObject, memo, useMemo, useRef, useState, type PointerEvent } from 'react';
@@ -65,6 +66,7 @@ function Sheet({note,anchor,onSave,close}:{note:Note;anchor:string|null;onSave:(
   const [width,setWidth]=useState(2);
   const [zoom,setZoom]=useState(100);
   const [finger,setFinger]=useState(false);
+  const guard=usePenGuard(true,tool==='Mover',finger);
   const [grid,setGrid]=useState('Líneas');
   const [warning,warn]=useState('');
   const [history,setHistory]=useState<{past:Stroke[][];future:Stroke[][];base?:string}>({past:[],future:[]});
@@ -130,6 +132,7 @@ function Sheet({note,anchor,onSave,close}:{note:Note;anchor:string|null;onSave:(
   return <div className="ink-layout">
     <div className="ink-row">
       <strong>{note.title||'Sin título'}</strong>
+      {!finger && <PenGuard guard={guard}/>}
       <button disabled={!past.length} onClick={()=>save(past.at(-1)!,past.slice(0,-1),[...future,lines])}>Deshacer</button>
       <button disabled={!future.length} onClick={()=>save(future.at(-1)!,[...past,lines],future.slice(0,-1))}>Rehacer</button>
       <button className="ink-done" onClick={close}>Listo</button>
@@ -159,7 +162,7 @@ function Sheet({note,anchor,onSave,close}:{note:Note;anchor:string|null;onSave:(
       </svg>
     </div>
     <div className="ink-row">
-      <button aria-pressed={finger} onClick={()=>setFinger(!finger)}>Dibujar con dedo</button>
+      <button disabled={guard.locked && !finger} aria-pressed={finger} onClick={()=>setFinger(!finger)}>Dibujar con dedo</button>
       <small>{tool==='Mover'?'Desliza para recorrer la hoja':'Usa Mover para desplazarte'}</small>
       <button aria-label="Alejar" disabled={zoom<=100} onClick={()=>setZoom(zoom-25)}>−</button>
       <button onClick={()=>setZoom(100)}>{zoom}%</button>

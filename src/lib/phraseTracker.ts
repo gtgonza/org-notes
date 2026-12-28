@@ -104,7 +104,7 @@ export function phraseTracker() {
       changed=true;
       if (spans.length) result.push({...line,over:{...a,id:spans[0].id,phrase:{...phrase,spans}}});
     }
-    result.push(...restored.values());
+    result.push(...Array.from(restored.values()).reverse());
     return !changed?raw:result.length?JSON.stringify(result):undefined;
   };
 }

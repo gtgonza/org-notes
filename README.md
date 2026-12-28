@@ -19,6 +19,10 @@ Toca el lápiz para escribir directamente encima de la nota con el Apple Pencil.
 
 **Mover** permite tocar un párrafo y subirlo, bajarlo, cambiar su sangría o eliminarlo junto con las anotaciones. Deshacer recupera el texto y los trazos. Si cortas un párrafo completo y lo pegas en una línea vacía dentro de la misma nota, las marcas lo acompañan. Con teclado usa Alt + ↑ o ↓ para mover y Tab para aumentar la sangría de un párrafo.
 
+**Círculos y flechas.** Rodea la palabra de una sola vez con el lápiz. Para una flecha, traza primero el cuerpo y después la punta cerca del extremo. También puedes elegir **Flecha** y arrastrar hasta la palabra. La app reconoce formas nuevas próximas al texto. Si no encuentra un destino claro, mantiene el dibujo libre.
+
+**Apoyar la mano.** Los controles de la nota aparecen arriba, con el bloqueo a la derecha. **Solo Pencil** se activa al detectar el primer trazo de lápiz y recuerda tu elección en el dispositivo. Mientras escribes, bloquea los toques en la nota y los controles. Usa el lápiz para elegir **Mover** si quieres desplazarte con los dedos. Para desactivar el bloqueo, pulsa **Solo Pencil** con el lápiz, toca dos veces ese botón con el dedo o presiona Escape. El bloqueo no controla gestos del sistema.
+
 Para agregar un dibujo independiente coloca el cursor y elige el lápiz y **Insertar hoja**. El dibujo queda dentro del texto o la lista y sigue su sangría. Tócalo para editarlo. Las flechas ajustan su sangría y la cruz lo elimina. También puedes borrar el dibujo con Retroceso o como parte de una selección y recuperarlo con Deshacer. Los trazos se guardan automáticamente y se incluyen como SVG al exportar a Markdown. **Listo** vuelve al texto. Para sincronizar, actualiza la app en todos los dispositivos e inicia sesión con la misma cuenta. Evita editar la misma nota simultáneamente en dos equipos. Si se alcanza el límite de tamaño, continúa en una nota nueva.
 
 ### Pruebas de escritura a mano

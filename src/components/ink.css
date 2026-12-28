@@ -69,3 +69,41 @@ html.dark .direct-ink, :root[data-theme="dark"] .direct-ink {filter:invert(1) hu
 .direct-ink[data-move=true] {pointer-events:auto; touch-action:pan-y pinch-zoom; cursor:pointer}
 .direct-tools .organize-row {border-bottom:1px solid var(--line)}
 .direct-tools .organize-row span {width:auto; height:auto; color:var(--muted); padding-inline:8px}
+
+/* Dock above the writing surface and keep the pen lock at the right edge. */
+.topbar:has(.direct-tools) > :not(.direct-tools) { visibility:hidden; pointer-events:none }
+.topbar .direct-tools {
+  position:absolute; inset:0; transform:none; display:flex; flex-direction:column;
+  align-items:stretch; justify-content:center; max-width:none; width:100%;
+  border:none; border-radius:0; box-shadow:none; background:var(--paper);
+}
+.direct-tools .direct-row { flex-wrap:nowrap; justify-content:flex-end; padding:4px 8px }
+.direct-tools .ink-strip {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:2px; min-width:0;
+  overscroll-behavior:contain;
+}
+.direct-tools .direct-row :is(button,select) { flex:none; padding-inline:7px; white-space:nowrap }
+.direct-tools :is(.organize-row,[role=alert]) {
+  position:absolute; top:100%; right:0; background:var(--paper); width:100%; box-shadow:0 3px 6px #15120c12;
+}
+.pen-guard[aria-pressed=true]::before { content:"✓ "; }
+html.ink-pen-only,html.ink-pen-only body,html.ink-pen-only .app,html.ink-pen-only .main,
+html.ink-pen-only .ink-scroll,html.ink-pen-only .sidebar,html.ink-pen-only .direct-ink {
+  touch-action:none; overscroll-behavior:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
+}
+html.ink-pen-only .direct-tools .ink-strip { touch-action:none }
+@media (max-width:980px) {
+  .direct-tools .direct-row {font-size:13px}
+  .direct-tools .direct-row :is(button,select) { padding-inline:5px;min-width:34px }
+}
+
+.topbar:has(.direct-tools) { container-type:inline-size }
+@container (max-width:840px) {
+  .direct-tools .direct-row :is(button,select) {min-height:36px; padding-inline:5px}
+  .direct-tools .direct-row { font-size:13px }
+}
+@media (max-width:520px) {
+  .direct-tools .direct-row {align-items:flex-start; gap:1px; padding-inline:3px}
+  .direct-tools .ink-strip {gap:1px}
+  .direct-tools .direct-row :is(button,select) {min-height:32px;font-size:12px;padding-inline:3px}
+}

@@ -1,4 +1,6 @@
-import { attachPhrase, phrasePaths, type TextBlock as Block } from './live/phrase';
+import { PenGuard, usePenGuard } from './PenGuard';
+import { arrowPoints, combineArrow } from '../lib/penShapes';
+import { attachShape, attachPhrase, phrasePaths, type TextBlock as Block } from './live/phrase';
 import { TextSelection } from '@tiptap/pm/state';
 import { undo, redo, undoDepth, redoDepth } from '@tiptap/pm/history';
 import { runCommand, type EditorCommand } from '../lib/editorCommands';
@@ -82,11 +84,13 @@ type Snapshot=string|undefined;
 export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
   const [host,setHost]=useState<HTMLElement|null>(null);
   const svg=useRef<SVGSVGElement>(null);
+  const recent=useRef<{at:number;raw?:string;count:number}>({at:0,count:0});
   const drag=useRef<Drag|null>(null);
   const [placed,setPlaced]=useState<Placed[]>([]);
   const [preview,setPreview]=useState<Drag|null>(null);
   const [tool,setTool]=useState('Lápiz');
   const moving=enabled && tool==='Mover';
+  const guard=usePenGuard(enabled,moving);
   const [target,pick]=useState('');
   const [outline,setOutline]=useState<{x:number;y:number;width:number;height:number}|null>(null);
   const [color,setColor]=useState(colors[1]);
@@ -195,9 +199,31 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
     setPreview(null);
     if (a.base!==note.ink) return warn('La nota cambió. Repite el último trazo.');
     if (a.erase?!a.removed.size:!a.line.points.length) return;
-    if (!a.erase) attachPhrase(editor,e.currentTarget.getBoundingClientRect(),blocks(editor),a.line);
-    const next=a.erase?lines.filter(s=>!a.removed.has(s)):[...lines,a.line];
-    save(next.length?JSON.stringify(next):undefined,[...past,note.ink],[]);
+    let consumed=0;
+    const last=recent.current;
+    const nearby=last.raw===note.ink && performance.now()-last.at<2400?last.count:0;
+    if (!a.erase) {
+      const box=e.currentTarget.getBoundingClientRect(),map=blocks(editor);
+      if (tool==='Flecha') a.line.points=arrowPoints(a.line.points);
+      if (!attachShape(editor,box,map,a.line) && tool!=='Flecha') {
+        if (tool==='Lápiz') for (let n=1;n<=Math.min(2,nearby,lines.length);n++) {
+          const tail=lines.slice(-n);
+          if (!tail.every(s=>s.over && !s.over.phrase?.shape && s.width===a.line.width && s.color===a.line.color)) continue;
+          const joined=combineArrow(tail[0].points,[...tail.slice(1).map(s=>s.points),a.line.points]);
+          if (!joined) continue;
+          const candidate={...a.line,points:joined};
+          if (!attachShape(editor,box,map,candidate)) continue;
+          a.line=candidate;
+          consumed=n;
+          break;
+        }
+        if (!consumed) attachPhrase(editor,box,map,a.line);
+      }
+    }
+    const next=a.erase?lines.filter(s=>!a.removed.has(s)):[...lines.slice(0,lines.length-consumed),a.line];
+    const raw=next.length?JSON.stringify(next):undefined;
+    recent.current={raw,at:performance.now(),count:a.erase || tool!=='Lápiz' || consumed?0:Math.min(2,nearby+1)};
+    save(raw,[...past,note.ink],[]);
   }
 
   const saved=useMemo(()=>placed.map(({rendered:line,dx,dy,scale},i)=>
@@ -215,10 +241,10 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
       onPointerDown={start} onPointerMove={sample} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
       {moving && outline && <rect {...outline} rx={5} stroke="#3275be" fill="#3275be" fillOpacity=".08"/>}
       {preview?.erase?saved.filter((_,i)=>!preview.removed.has(placed[i].line)):saved}
-      {preview?.line.points.length ? <path d={path(preview.line.points)} stroke={preview.line.color}
+      {preview?.line.points.length ? <path d={path(tool==='Flecha'?arrowPoints(preview.line.points):preview.line.points)} stroke={preview.line.color}
         strokeWidth={preview.line.width} opacity={preview.line.width===24 ? .3 : 1}/> : null}
     </svg>
-    {enabled && <div className="direct-tools">
+    {enabled && createPortal(<div className="direct-tools">
       {(!lines || warning) && <div role="alert">{warning||'No se pudieron leer los trazos.'}</div>}
       {moving && <div className="ink-row organize-row">
         {!outline ? <span>Toca un párrafo para moverlo o cambiar su sangría.</span> : <>
@@ -231,19 +257,22 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
         <button disabled={!undoDepth(editor.state)} onClick={()=>undo(editor.state,editor.view.dispatch)}>Deshacer</button>
         <button disabled={!redoDepth(editor.state)} onClick={()=>redo(editor.state,editor.view.dispatch)}>Rehacer</button>
       </div>}
-      <div className="ink-row">
-        {['Lápiz','Resaltar','Borrar','Mover'].map(t=><button key={t} aria-pressed={tool===t} onClick={()=>setTool(t)}>{t}</button>)}
+      <div className="ink-row direct-row">
+        <div className="ink-strip">
+        {['Lápiz','Flecha','Resaltar','Borrar','Mover'].map(t=><button key={t} aria-pressed={tool===t} onClick={()=>setTool(t)}>{t}</button>)}
         {!moving && <>{colors.map((c,i)=><button key={c} aria-label={['Negro','Azul','Rojo','Verde'][i]} aria-pressed={color===c}
-          onClick={()=>{setColor(c);if(tool!=='Resaltar')setTool('Lápiz')}}><span style={{background:c}}/></button>)}
-        <select aria-label="Grosor" value={width} onChange={e=>{setWidth(+e.target.value);setTool('Lápiz')}}>
+          onClick={()=>{setColor(c);if(tool!=='Resaltar' && tool!=='Flecha')setTool('Lápiz')}}><span style={{background:c}}/></button>)}
+        <select aria-label="Grosor" value={width} onChange={e=>{setWidth(+e.target.value);if(tool!=='Flecha') setTool('Lápiz')}}>
           <option value="2">Fino</option><option value="4">Medio</option><option value="7">Grueso</option>
         </select>
         <button aria-label="Deshacer" disabled={!past.length} onClick={()=>save(past.at(-1),past.slice(0,-1),[...future,note.ink])}>↶</button>
         <button aria-label="Rehacer" disabled={!future.length} onClick={()=>save(future.at(-1),[...past,note.ink],future.slice(0,-1))}>↷</button>
         </>}
         <button onClick={sheet}>Insertar hoja</button>
+        </div>
+        <PenGuard guard={guard}/>
         <button className="ink-done" onClick={close}>Listo</button>
       </div>
-    </div>}
+    </div>,host.closest('.main')?.querySelector('.topbar')??host)}
   </>,host);
 }
