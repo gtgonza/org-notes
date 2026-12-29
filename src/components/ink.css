@@ -107,3 +107,9 @@ html.ink-pen-only .direct-tools .ink-strip { touch-action:none }
   .direct-tools .ink-strip {gap:1px}
   .direct-tools .direct-row :is(button,select) {min-height:32px;font-size:12px;padding-inline:3px}
 }
+
+.pane:has(.live-editor-wrap[data-ink-zoom]) {overflow-x:clip; overflow-anchor:none}
+.live-editor-wrap[data-ink-zoom] {transform-origin:top left}
+.direct-tools .zoom-reset {color:var(--accent);font-variant-numeric:tabular-nums}
+
+.pane:has(.direct-ink[data-active=true]) {touch-action:none}

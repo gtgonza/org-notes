@@ -1,5 +1,7 @@
 import type { Editor } from '@tiptap/core';
 import { blockLayout } from '../lib/blockIds';
+import { useTwoFingers } from './useTwoFingers';
+import { nextScale } from '../lib/fingerPair';
 import { PenGuard, usePenGuard } from './PenGuard';
 import { DirectInk } from './DirectInk';
 import { placeInk } from './live/inlineInk';
@@ -66,6 +68,18 @@ function Sheet({note,anchor,onSave,close}:{note:Note;anchor:string|null;onSave:(
   const [width,setWidth]=useState(2);
   const [zoom,setZoom]=useState(100);
   const [finger,setFinger]=useState(false);
+  const [scroll,setScroll]=useState<HTMLDivElement|null>(null);
+  useTwoFingers(scroll,tool!=='Mover' && !finger,({prev,next})=>{
+    const sheet=scroll?.querySelector('svg');
+    if (!scroll || !sheet) return;
+    const r=sheet.getBoundingClientRect();
+    const start=parseFloat(sheet.style.width);
+    const end=nextScale(start/100,prev,next,2.5)*100;
+    sheet.style.width=end+'%';
+    scroll.scrollLeft+=(prev.x-r.left)*end/start-(next.x-r.left);
+    scroll.scrollTop+=(prev.y-r.top)*end/start-(next.y-r.top);
+    setZoom(end);
+  });
   const guard=usePenGuard(true,tool==='Mover',finger);
   const [grid,setGrid]=useState('Líneas');
   const [warning,warn]=useState('');
@@ -149,7 +163,7 @@ function Sheet({note,anchor,onSave,close}:{note:Note;anchor:string|null;onSave:(
       </select>
     </div>
     {(!decoded || warning) && <div role="alert">{warning||'No se pudo leer la escritura. Se conserva el original.'}</div>}
-    <div className="ink-scroll">
+    <div className="ink-scroll" ref={setScroll}>
       <svg aria-label="Hoja" viewBox={'0 0 1000 '+height} fill="none" strokeLinecap="round" strokeLinejoin="round"
         style={{width:zoom+'%',touchAction:tool==='Mover'?'auto':'none',cursor:tool==='Mover'?'grab':'crosshair'}}
         onPointerDown={start} onPointerMove={sample} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
@@ -163,10 +177,10 @@ function Sheet({note,anchor,onSave,close}:{note:Note;anchor:string|null;onSave:(
     </div>
     <div className="ink-row">
       <button disabled={guard.locked && !finger} aria-pressed={finger} onClick={()=>setFinger(!finger)}>Dibujar con dedo</button>
-      <small>{tool==='Mover'?'Desliza para recorrer la hoja':'Usa Mover para desplazarte'}</small>
-      <button aria-label="Alejar" disabled={zoom<=100} onClick={()=>setZoom(zoom-25)}>−</button>
-      <button onClick={()=>setZoom(100)}>{zoom}%</button>
-      <button aria-label="Acercar" disabled={zoom>=250} onClick={()=>setZoom(zoom+25)}>+</button>
+      <small>{tool==='Mover'?'Desliza para recorrer la hoja':finger?'Usa Mover para desplazarte':'Dos dedos para mover y ampliar'}</small>
+      <button aria-label="Alejar" disabled={zoom<=100} onClick={()=>setZoom(Math.max(100,zoom-25))}>−</button>
+      <button onClick={()=>setZoom(100)}>{Math.round(zoom)}%</button>
+      <button aria-label="Acercar" disabled={zoom>=250} onClick={()=>setZoom(Math.min(250,zoom+25))}>+</button>
     </div>
   </div>;
 }

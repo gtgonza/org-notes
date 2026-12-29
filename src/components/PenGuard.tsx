@@ -63,18 +63,18 @@ export function usePenGuard(active:boolean, moving:boolean, finger=false) {
     }
     function menu(e:Event) { if (locked || down) cancel(e) }
     window.addEventListener('touchstart',contact,{passive:false,capture:true});
-    window.addEventListener('pointerdown',pointer,true);
-    window.addEventListener('pointerup',pointer,true);
-    window.addEventListener('pointercancel',pointer,true);
+    document.addEventListener('pointerdown',pointer,true);
+    document.addEventListener('pointerup',pointer,true);
+    document.addEventListener('pointercancel',pointer,true);
     window.addEventListener('click',click,true);
     window.addEventListener('contextmenu',menu,true);
     window.addEventListener('keydown',escape,true);
     return ()=>{
       root.classList.remove('ink-pen-only');
       window.removeEventListener('touchstart',contact,true);
-      window.removeEventListener('pointerdown',pointer,true);
-      window.removeEventListener('pointerup',pointer,true);
-      window.removeEventListener('pointercancel',pointer,true);
+      document.removeEventListener('pointerdown',pointer,true);
+      document.removeEventListener('pointerup',pointer,true);
+      document.removeEventListener('pointercancel',pointer,true);
       window.removeEventListener('click',click,true);
       window.removeEventListener('contextmenu',menu,true);
       window.removeEventListener('keydown',escape,true);

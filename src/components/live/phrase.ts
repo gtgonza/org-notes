@@ -2,7 +2,13 @@ import { arrowTip, closedLoop } from '../../lib/penShapes';
 import type { Editor } from '@tiptap/core';
 import type { Stroke, InkSpan } from '../../lib/ink';
 
-export type TextBlock={id:string;pos:number;length:number;rect:DOMRect;size:number};
+export type TextBlock={zoom:number;id:string;pos:number;length:number;rect:DOMRect;size:number};
+// Browser rectangles include the temporary pinch transform. The note and
+// its persisted points always use unzoomed coordinates.
+export function noteRect(r:DOMRect,zoom:number) {
+  return zoom===1?r:new DOMRect(r.left/zoom,r.top/zoom,r.width/zoom,r.height/zoom);
+}
+
 type Box={left:number;top:number;right:number;bottom:number};
 type Fragment=Box & {from:number;to:number;size:number};
 
@@ -32,7 +38,8 @@ function rects(editor:Editor,b:TextBlock,from:number,to:number) {
     for (const word of text.data.slice(index,index+len).matchAll(/\S+/gu)) {
       range.setStart(text,index+word.index);
       range.setEnd(text,index+word.index+word[0].length);
-      for (const r of range.getClientRects()) {
+      for (const screen of range.getClientRects()) {
+        const r=noteRect(screen,b.zoom);
         if (r.width<.1 || r.height<1) continue;
         const prev=rows.at(-1);
         if (prev && Math.min(prev.bottom,r.bottom)-Math.max(prev.top,r.top)>r.height*.45 &&
@@ -77,7 +84,8 @@ export function attachShape(editor:Editor,box:DOMRect,map:Map<string,TextBlock>,
       for(const word of text.data.slice(index,index+len).matchAll(/[\p{L}\p{M}\p{N}]+(?:[-’'][\p{L}\p{M}\p{N}]+)*/gu)) {
         range.setStart(text,index+word.index);
         range.setEnd(text,index+word.index+word[0].length);
-        for (const r of range.getClientRects()) {
+        for (const screen of range.getClientRects()) {
+          const r=noteRect(screen,b.zoom);
           if (!r.width || !r.height) continue;
           const cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
           let score=0;
@@ -134,7 +142,7 @@ export function attachPhrase(editor:Editor,box:DOMRect,map:Map<string,TextBlock>
       function scan(lo:number,hi:number) {
         range.setStart(text,offset+lo);
         range.setEnd(text,offset+hi);
-        const r=range.getBoundingClientRect();
+        const r=noteRect(range.getBoundingClientRect(),b.zoom);
         if (r.right<left || r.left>right || target<r.top-b.size*.36 || target>r.bottom+b.size*.36) return;
         if (hi-lo>1) {
           const mid=(lo+hi)>>1;

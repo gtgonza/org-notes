@@ -1,6 +1,7 @@
+import { useNoteZoom } from './useTwoFingers';
 import { PenGuard, usePenGuard } from './PenGuard';
 import { arrowPoints, combineArrow } from '../lib/penShapes';
-import { attachShape, attachPhrase, phrasePaths, type TextBlock as Block } from './live/phrase';
+import { noteRect, attachShape, attachPhrase, phrasePaths, type TextBlock as Block } from './live/phrase';
 import { TextSelection } from '@tiptap/pm/state';
 import { undo, redo, undoDepth, redoDepth } from '@tiptap/pm/history';
 import { runCommand, type EditorCommand } from '../lib/editorCommands';
@@ -14,7 +15,12 @@ import type { InkProps } from './InkPad';
 type Props=InkProps & { editor:Editor; enabled:boolean; close:()=>void; sheet:()=>void };
 type Placed={line:Stroke;rendered:Stroke;dx:number;dy:number;scale:number};
 
+function magnification(el:Element) {
+  return Number(el.closest<HTMLElement>('.live-editor-wrap')?.dataset.inkZoom)||1;
+}
+
 function blocks(editor:Editor) {
+  const zoom=magnification(editor.view.dom);
   const result=new Map<string,Block>();
   editor.state.doc.descendants((node,pos)=>{
     if (!node.isTextblock && !node.isAtom) return;
@@ -22,7 +28,7 @@ function blocks(editor:Editor) {
     const el=editor.view.nodeDOM(pos);
     if (!(el instanceof HTMLElement)) return;
     result.set(node.attrs.blockId,{id:node.attrs.blockId,pos,length:node.isTextblock?node.content.size:0,
-      rect:el.getBoundingClientRect(),size:parseFloat(getComputedStyle(el).fontSize)||16});
+      zoom,rect:noteRect(el.getBoundingClientRect(),zoom),size:parseFloat(getComputedStyle(el).fontSize)||16});
     return false;
   });
   return result;
@@ -31,7 +37,9 @@ function blocks(editor:Editor) {
 // Prefer a nearby character for underlining. Blank margins use the block origin
 // so consecutive pen strokes in the margin keep the same coordinate system.
 function origin(editor:Editor,svg:SVGSVGElement,x:number,y:number):InkOrigin {
-  const box=svg.getBoundingClientRect();
+  const zoom=magnification(svg);
+  const box=noteRect(svg.getBoundingClientRect(),zoom);
+  x/=zoom; y/=zoom;
   let nearest:Block|undefined, distance=Infinity;
   for (const b of blocks(editor).values()) {
     if (!b.rect.width) continue;
@@ -43,11 +51,11 @@ function origin(editor:Editor,svg:SVGSVGElement,x:number,y:number):InkOrigin {
   if (nearest.length && distance<10) {
     svg.style.pointerEvents='none';
     try {
-      const hit=editor.view.posAtCoords({left:x,top:y});
+      const hit=editor.view.posAtCoords({left:x*zoom,top:y*zoom});
       if (hit && hit.pos>nearest.pos && hit.pos<=nearest.pos+1+nearest.length) {
         const caret=editor.view.coordsAtPos(hit.pos);
-        if (Math.abs(caret.left-x)<nearest.size) {
-          return {...base,x:caret.left-box.left,y:caret.top-box.top,offset:hit.pos-nearest.pos};
+        if (Math.abs(caret.left/zoom-x)<nearest.size) {
+          return {...base,x:caret.left/zoom-box.left,y:caret.top/zoom-box.top,offset:hit.pos-nearest.pos};
         }
       }
     } finally {svg.style.removeProperty('pointer-events')}
@@ -56,7 +64,8 @@ function origin(editor:Editor,svg:SVGSVGElement,x:number,y:number):InkOrigin {
 }
 
 function project(editor:Editor,svg:SVGSVGElement,lines:Stroke[]) {
-  const box=svg.getBoundingClientRect(), map=blocks(editor);
+  const zoom=magnification(svg);
+  const box=noteRect(svg.getBoundingClientRect(),zoom), map=blocks(editor);
   const result:Placed[]=[];
   for (const line of lines) {
     const a=line.over;
@@ -72,8 +81,8 @@ function project(editor:Editor,svg:SVGSVGElement,lines:Stroke[]) {
     const caret=b && b.length && a.offset!==undefined ?
       editor.view.coordsAtPos(b.pos+Math.min(b.length+1,Math.max(1,a.offset))) : null;
     const scale=caret && b ? b.size/a.size : box.width/a.span;
-    const dx=b ? (caret??b.rect).left-box.left-a.x*scale : 0;
-    const dy=b ? (caret??b.rect).top-box.top-a.y*scale : 0;
+    const dx=b ? (caret?caret.left/zoom:b.rect.left)-box.left-a.x*scale : 0;
+    const dy=b ? (caret?caret.top/zoom:b.rect.top)-box.top-a.y*scale : 0;
     result.push({line,rendered:line,dx,dy,scale});
   }
   return result;
@@ -90,6 +99,7 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
   const [preview,setPreview]=useState<Drag|null>(null);
   const [tool,setTool]=useState('Lápiz');
   const moving=enabled && tool==='Mover';
+  const zoom=useNoteZoom(host,enabled,moving);
   const guard=usePenGuard(enabled,moving);
   const [target,pick]=useState('');
   const [outline,setOutline]=useState<{x:number;y:number;width:number;height:number}|null>(null);
@@ -109,7 +119,7 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
       if (!svg.current || editor.isDestroyed || !lines) return;
       setPlaced(project(editor,svg.current,lines));
       if (moving) {
-        const box=svg.current.getBoundingClientRect();
+        const box=noteRect(svg.current.getBoundingClientRect(),magnification(svg.current));
         const rect=target && blocks(editor).get(target)?.rect;
         setOutline(rect && rect.width ? {x:rect.left-box.left,y:rect.top-box.top,width:rect.width,height:rect.height}:null);
       }
@@ -164,10 +174,11 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
   function sample(e:PointerEvent<SVGSVGElement>) {
     const a=drag.current;
     if (!a || a.id!==e.pointerId) return;
-    const box=e.currentTarget.getBoundingClientRect();
+    const z=magnification(e.currentTarget);
+    const box=noteRect(e.currentTarget.getBoundingClientRect(),z);
     const events=e.nativeEvent.getCoalescedEvents?.();
     for (const ev of events?.length?events:[e.nativeEvent]) {
-      const x=Math.round(ev.clientX-box.left),y=Math.round(ev.clientY-box.top);
+      const x=Math.round(ev.clientX/z-box.left),y=Math.round(ev.clientY/z-box.top);
       if (x<0 || x>box.width || y<0 || y>box.height) continue;
       if (a.erase) {
         for (const {line,rendered,dx,dy,scale} of placed) {
@@ -203,7 +214,7 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
     const last=recent.current;
     const nearby=last.raw===note.ink && performance.now()-last.at<2400?last.count:0;
     if (!a.erase) {
-      const box=e.currentTarget.getBoundingClientRect(),map=blocks(editor);
+      const box=noteRect(e.currentTarget.getBoundingClientRect(),magnification(e.currentTarget)),map=blocks(editor);
       if (tool==='Flecha') a.line.points=arrowPoints(a.line.points);
       if (!attachShape(editor,box,map,a.line) && tool!=='Flecha') {
         if (tool==='Lápiz') for (let n=1;n<=Math.min(2,nearby,lines.length);n++) {
@@ -270,6 +281,7 @@ export function DirectInk({editor,note,onInk,enabled,close,sheet}:Props) {
         </>}
         <button onClick={sheet}>Insertar hoja</button>
         </div>
+        {zoom.percent>100 && <button className="zoom-reset" aria-label="Restablecer zoom" onClick={zoom.reset}>{zoom.percent}%</button>}
         <PenGuard guard={guard}/>
         <button className="ink-done" onClick={close}>Listo</button>
       </div>
